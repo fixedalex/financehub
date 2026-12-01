@@ -1,4 +1,4 @@
-const CACHE='financehub-v141';
+const CACHE='financehub-v150';
 const root=new URL('./',self.location.href);
 const assets=['./','./index.html','./manifest.json','./icon-192.png?v=02logo','./icon-512.png?v=02logo'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(assets.map(a=>new Request(new URL(a,root),{cache:'reload'})));await self.skipWaiting();})()));
