@@ -1,4 +1,4 @@
-const CACHE='financehub-v300-rc1';
+const CACHE='financehub-v300-rc2';
 const root=new URL('./',self.location.href);
 const vendorAssets=[
   "./vendor/ocr/deu.traineddata.gz",
@@ -192,7 +192,7 @@ const vendorAssets=[
   "./vendor/pdf/standard_fonts/LiberationSans-Italic.ttf",
   "./vendor/pdf/standard_fonts/LiberationSans-Regular.ttf"
 ];
-const assets=['./','./index.html','./manifest.json','./icon-192.png?v=02logo','./icon-512.png?v=02logo'];
+const assets=['./','./index.html','./core.js','./planning.js','./manifest.json','./icon-192.png?v=02logo','./icon-512.png?v=02logo'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll([...assets,...vendorAssets].map(a=>new Request(new URL(a,root),{cache:'reload'})));await self.skipWaiting();})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('financehub-')&&k!==CACHE)await caches.delete(k);await self.clients.claim();})()));
 const vendorURLs=new Set(vendorAssets.map(path=>new URL(path,root).href));

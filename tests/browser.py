@@ -139,7 +139,7 @@ class BrowserTests(unittest.TestCase):
         self.unlock(new=True)
         expect(p.locator('#recent')).to_contain_text('Synthetischer Altbestand')
         self.assertEqual(p.evaluate("localStorage.getItem('financehub-v01')"), None)
-        self.assertNotIn('Synthetischer Altbestand', p.evaluate('vaultRaw'))
+        self.assertNotIn('Synthetischer Altbestand', p.evaluate('JSON.stringify(vaultEnvelope)'))
         p.reload()
         self.unlock()
         expect(p.locator('#recent')).to_contain_text('Synthetischer Altbestand')
@@ -159,10 +159,10 @@ class BrowserTests(unittest.TestCase):
         p.locator('#password').fill('FalschesPasswort123')
         p.locator('#unlockForm button').click()
         expect(p.locator('#gateError')).to_contain_text('Entsperren fehlgeschlagen')
-        self.assertEqual(p.evaluate('JSON.parse(vaultRaw).version'), 1)
+        self.assertEqual(p.evaluate('vaultEnvelope.version'), 1)
         self.unlock()
-        self.assertEqual(p.evaluate('[storedHeader.storage, JSON.parse(vaultRaw).integrity, accounts[0]]'),
-                         [3, 2, 'Synthetisches Altkonto'])
+        self.assertEqual(p.evaluate('[storedHeader.storage, vaultEnvelope.version, accounts[0]]'),
+                         [3, 3, 'Synthetisches Altkonto'])
 
     def test_build7_split_vault_migrates_with_attachment(self):
         p = self.page
@@ -184,7 +184,7 @@ class BrowserTests(unittest.TestCase):
         }""", PASSWORD)
         p.reload()
         self.unlock()
-        self.assertEqual(p.evaluate('[JSON.parse(vaultRaw).integrity, docs[0].content]'), [2, 'U1lOVEg='])
+        self.assertEqual(p.evaluate('[vaultEnvelope.version, docs[0].content]'), [3, 'U1lOVEg='])
         p.reload()
         self.unlock()
         self.assertEqual(p.evaluate('docs[0].name'), 'Synthetische Altdatei')
@@ -228,10 +228,10 @@ class BrowserTests(unittest.TestCase):
     def test_backup_rejects_mixed_snapshots(self):
         self.unlock(new=True)
         p = self.page
-        old = p.evaluate('JSON.parse(vaultRaw).parts.data')
+        old = p.evaluate('vaultEnvelope.parts.data')
         self.booking()
         self.assertTrue(p.evaluate("""async part => {
-          const backup=JSON.parse(vaultRaw);
+          const backup=structuredClone(vaultEnvelope);
           backup.parts.data=part;
           try { await openVault(backup,secret); return false; }
           catch (e) { return e.message.includes('verändert'); }
