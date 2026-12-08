@@ -111,3 +111,9 @@ for(const [name,patch] of [
  ['unmöglicher Stichtag',{date:'2028-02-30'}],['negativer Erlös',{price:-1}],['undefinierte Verkaufskosten',{other:undefined}],
  ['unmöglicher Gebührenanteil',{feeBps:10001}],['Zwischenbetrag mit Teilcent',{interim:1.5}],
 ])test('Verkauf verweigert '+name,()=>assert.throws(()=>sale(property,annual,[],{...closing,...patch}),RangeError));
+
+test('Vergleichskredit verändert weder die aktive Objektplanung noch die Verkaufsrestschuld',()=>{
+ const option={...loan,id:'second',comparisonOnly:true,principal:9000000};
+ assert.equal(year([],{},property,[loan,option]).debt,1200000);
+ assert.equal(sale(property,annual,[loan,option],closing).debt,800000);
+});

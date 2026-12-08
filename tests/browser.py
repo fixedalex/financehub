@@ -938,6 +938,23 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(balance,0)
         self.assertEqual(p.evaluate("FinanceHubCore.forecast({start:'2028-01-01',months:12,opening:0,credits})[6].loans"),-last)
 
+    def test_compare_only_loan_is_excluded_from_booking_and_forecast(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        for field,value in [('Name','Fiktive Variante'),('Principal','1200'),('Rate','4'),('Payment','120'),('Start','2028-01-01')]:
+            p.locator('#credit'+field).fill(value)
+        p.locator('#creditComparison').check()
+        p.get_by_role('button',name='Kreditplan speichern').click()
+        expect(p.locator('#creditSummary')).to_contain_text('Nur Vergleich')
+        p.locator('[data-page=planning31]').click()
+        p.get_by_text('Kreditvergleich',exact=True).click()
+        expect(p.locator('#loans31A option').filter(has_text='Fiktive Variante')).to_have_count(1)
+        p.locator('[data-page=capture]').click()
+        p.locator('#newOut').click()
+        self.assertNotIn('Fiktive Variante',p.locator('#bookLoan').text_content())
+        self.assertEqual(p.evaluate("FinanceHubCore.forecast({start:'2028-01-01',months:12,opening:0,credits})[0].loans"),0)
+
     def test_scenario_from_mobile_form_preserves_cash_shortfall_and_named_goal(self):
         self.unlock(new=True)
         p=self.page

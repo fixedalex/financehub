@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -108,8 +109,21 @@ class UpgradeTests(unittest.TestCase):
     def wait_worker(self,page):
         page.wait_for_function('!!navigator.serviceWorker.controller',timeout=45000)
 
+    def wait_for_result(self,page,expression,arg=None):
+        deadline=time.monotonic()+45
+        while time.monotonic()<deadline:
+            try:
+                result=page.evaluate(expression,arg)
+                if result:
+                    return result
+            except Error as error:
+                if 'Execution context was destroyed' not in str(error):
+                    raise
+            page.wait_for_timeout(100)
+        self.fail(f'Browser condition timed out: {expression}')
+
     def wait_release(self,page,version='financehub-v310rc1'):
-        return page.wait_for_function("""async(version)=>{
+        return self.wait_for_result(page,"""async(version)=>{
          const controller=navigator.serviceWorker.controller;
          if(!controller)return false;
          return new Promise(resolve=>{
@@ -117,7 +131,7 @@ class UpgradeTests(unittest.TestCase):
           channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data===version&&controller.scriptURL)};
           controller.postMessage({type:'FINANCEHUB_WORKER_RELEASE'},[channel.port2]);
          });
-        }""",arg=version,timeout=45000).json_value()
+        }""",version)
 
     def manifest_identity(self,page):
         return page.evaluate("""async ()=>{
@@ -165,10 +179,7 @@ class UpgradeTests(unittest.TestCase):
     def install_update(self,page,version):
         self.server.current_root=version
         page.evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update())')
-        page.wait_for_function("""async ()=>{
-         const r=await navigator.serviceWorker.getRegistration();
-         return !!r?.waiting;
-        }""",timeout=45000)
+        self.wait_for_result(page,"async () => !!(await navigator.serviceWorker.getRegistration())?.waiting")
 
     def test_direct_upgrade_and_original_backup_rollback(self):
         old=self.page(old=True)
@@ -201,11 +212,11 @@ class UpgradeTests(unittest.TestCase):
         self.server.current_root=self.old
         self.set_offline(False)
         upgraded.evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update())')
-        upgraded.wait_for_function("""async()=>{
+        self.wait_for_result(upgraded,"""async()=>{
          const keys=await caches.keys();
          return !!navigator.serviceWorker.controller&&
           navigator.serviceWorker.controller!==window.previousController&&keys.includes('financehub-v230');
-        }""",timeout=45000)
+        }""")
         upgraded.close()
         upgraded=self.page(old=True)
         expect(upgraded.locator('header small')).to_contain_text('V2.3.0')
@@ -391,7 +402,7 @@ class UpgradeTests(unittest.TestCase):
         # The actual online listener performs an update check, keeping the open app intact until activation.
         page.evaluate("window.dispatchEvent(new Event('online'))")
         page.locator('#settingsBtn').click()
-        page.wait_for_function("""async ()=>(await navigator.serviceWorker.getRegistration()).waiting!==null""",timeout=45000)
+        self.wait_for_result(page,"async () => !!(await navigator.serviceWorker.getRegistration())?.waiting")
         expect(page.locator('#updateStatus')).to_contain_text('Update ist bereit')
         self.assertFalse(page.evaluate("fetch('./index.html').then(r=>r.text()).then(html=>html.includes('FinanceHub Updateprobe'))"))
         page.once('dialog',lambda dialog:dialog.dismiss())

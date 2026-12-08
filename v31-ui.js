@@ -89,7 +89,7 @@ function initV31(){
    <form id="loans31Form"><label>Kredit A<select id="loans31A" required></select></label>
     <label>Kredit B<select id="loans31B" required></select></label><button>Kredite vergleichen</button></form>
    <ul id="loans31Result" aria-live="polite"></ul>
-   <small>Die bestehenden Pläne im Bereich Vermögen verwalten. Vollständige Kosten vergleichen sich am besten für gleiche Ausgangsbeträge und vergleichbare Restlaufzeiten.</small>
+   <small>Im Bereich Vermögen lassen sich Varianten als reine Vergleichspläne speichern. So erscheinen sie hier und bleiben aus der Zahlungsplanung heraus. Für denselben Ausgangsbetrag und dieselbe Laufzeit sind die Gesamtkosten direkt vergleichbar.</small>
   </details>
   <details name="planung31"><summary>Depot und Vermögensverlauf</summary>
    <form id="asset31Form"><label>Position<select id="asset31Pick"></select></label>

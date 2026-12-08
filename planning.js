@@ -40,7 +40,7 @@ function renderPlanning() {
  list.replaceChildren();
  for(const property of properties){
   const summary=FinanceHubLedger.propertyMetrics(data,property,year);
-  const loans=credits.filter(c=>c.property===property.id);
+  const loans=credits.filter(c=>c.property===property.id&&FinanceHubCore.isPlannedLoan(c));
   const valuations=[...(property.valuations||[])].sort((a,b)=>a.date.localeCompare(b.date));
   const container=document.createElement('section'),title=document.createElement('h3');
   title.textContent=property.name;container.append(title);
@@ -92,7 +92,7 @@ function renderCredit() {
  const result=FinanceHubCore.scheduleLoan(credit);
  const asOf=today();
  const current=result.rows.filter(row=>row.date<=asOf).at(-1)?.balance ?? credit.principal;
- $('creditSummary').textContent='Rechnerische Restschuld heute '+eur(current)+
+ $('creditSummary').textContent=(credit.comparisonOnly?'Nur Vergleich · ':'')+'Rechnerische Restschuld heute '+eur(current)+
   ' · Zinsen im Plan '+eur(result.interestTotal)+' · Rest am Planende '+eur(result.balance);
  for(const row of result.rows){
   const tr=document.createElement('tr');
@@ -149,6 +149,7 @@ function initPlanning() {
    Extra:(existing.extras||[]).map(x=>x.month+';'+x.cents/100).join('\n'),
    Changes:(existing.rateChanges||[]).map(x=>[x.month,x.bps/100,x.term||'',x.payment?x.payment/100:''].join(';')).join('\n')};
   for(const [suffix,entry] of Object.entries(fields))$('credit'+suffix).value=entry??'';
+  $('creditComparison').checked=Boolean(existing.comparisonOnly);
   $('creditCancel').hidden=false;
   $('creditName').focus();
  };
@@ -200,11 +201,12 @@ function initPlanning() {
    const item={...prior,id,name,property:$('creditProperty').value,start:$('creditStart').value,
     principal:planMoney('creditPrincipal'),payment:$('creditPayment').value?planMoney('creditPayment'):undefined,
     annualBps:FinanceHubLedger.parseEuros($('creditRate').value),extras:additional,term,rateChanges,
-    fixedUntil:$('creditFixedUntil').value};
+    fixedUntil:$('creditFixedUntil').value,comparisonOnly:$('creditComparison').checked};
    if(term!==undefined)item.payment=FinanceHubCore.annuityPayment(item.principal,item.annualBps,term);
    const schedule=FinanceHubCore.scheduleLoan(item);
    if(prior){
     const matched=data.filter(row=>row.loanId===id);
+    if(item.comparisonOnly&&matched.length)throw Error('Kreditpläne mit zugeordneten Buchungen können nicht zum Vergleichsplan werden.');
     const amounts=FinanceHubLedger.loanRemainders(item,schedule.rows,matched);
     if(matched.some(row=>!amounts.some(x=>x.date===row.loanDate)||item.property&&row.property!==item.property)||
        amounts.some(row=>row.booked>row.planned))throw Error('Der neue Plan widerspricht bereits zugeordneten Buchungen.');

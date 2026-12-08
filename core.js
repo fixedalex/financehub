@@ -98,6 +98,8 @@ globalThis.FinanceHubCore = (() => {
   return changes.sort((a, b) => a.date.localeCompare(b.date));
  }
 
+ const isPlannedLoan=loan=>!loan.inactive&&!loan.comparisonOnly;
+
  function forecast({start, months, opening, rules = [], contracts = [], docs = [], rows = [], credits = []}) {
   if (!isoDate(start) || ![12, 24, 60, 120, 240, 360].includes(months)) throw new RangeError('Ungültiger Prognosezeitraum');
   let balance = checkCents(opening, 'Startsaldo');
@@ -126,7 +128,8 @@ globalThis.FinanceHubCore = (() => {
    });
   }
   const openContractMonths = new Set(),ledger=FinanceHubLedger.index(docs,rows);
-  const knownLoans=new Set(credits.map(loan=>loan.id)),loanCoverage=new Map();
+  const plannedLoans=credits.filter(isPlannedLoan);
+  const knownLoans=new Set(plannedLoans.map(loan=>loan.id)),loanCoverage=new Map();
   for (const d of docs) {
    const i=d.invoice,pending=FinanceHubLedger.pendingPayments(d,ledger,start);
    if(d.contractId&&FinanceHubLedger.payableKind(d)&&['open','paid'].includes(i?.status)){
@@ -145,8 +148,7 @@ globalThis.FinanceHubCore = (() => {
     }
    }
   }
-  for(const loan of credits){
-   if(loan.inactive)continue;
+  for(const loan of plannedLoans){
    for(const item of FinanceHubLedger.loanRemainders(loan,scheduleLoan(loan).rows,rows)){
     const remaining=Math.max(0,item.remaining-(loanCoverage.get(loan.id+'/'+item.date)||0));
     if(remaining&&item.date>=start)record(item.date,'loans',-remaining);
@@ -184,5 +186,5 @@ globalThis.FinanceHubCore = (() => {
   }
   return {incoming, outgoing, net: incoming - outgoing, months: [...months].sort(([a],[b]) => a.localeCompare(b))};
  }
- return Object.freeze({isoDate, addMonths, annuityPayment, scheduleLoan, forecast, summarizeObject});
+ return Object.freeze({isoDate, addMonths, annuityPayment, scheduleLoan, isPlannedLoan, forecast, summarizeObject});
 })();

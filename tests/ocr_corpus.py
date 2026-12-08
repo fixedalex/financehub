@@ -59,6 +59,14 @@ FIXTURES = [
     ('Fremdwährung CHF', 'Rechnung über Serviceleistungen|Bescheinigung aus der Geschäftsstelle|Bruttobetrag 99,50 CHF', 'Rechnung', 0),
     ('Zwei Summen', 'Rechnung aus der Musterwerkstatt|Gesamtbetrag 41,00 EUR|Rechnungsbetrag 91,00 EUR', 'Rechnung', 0),
     ('Zwei Bargeldbeträge', 'Kassenbon für den Einkauf|Summe 12,34 EUR|Barzahlung 16,77 EUR', 'Kassenbon', 0),
+    ('Steuernachzahlung', 'Steuerbescheid 2027|Festgesetzte Steuer: 431,52 EUR|Nachzahlung: 100,27 EUR', 'Steuerbescheid', 0,
+     {'assessedTax':43152,'taxDue':10027}),
+    ('Steuererstattung', 'Steuerbescheid 2028|Festgesetzte Steuer: 907,12 EUR|Steuererstattung: 56,02 EUR', 'Steuerbescheid', 0,
+     {'assessedTax':90712,'taxRefund':5602}),
+    ('Schadenregulierung', 'Schadenabrechnung|Fiktive Versicherung|Auszahlungsbetrag: 825,44 EUR', 'Versicherungsleistung', 0,
+     {'benefit':82544}),
+    ('Widersprüchliche Versicherungsleistung', 'Leistungsabrechnung|Fiktive Versicherung|Leistungsbetrag: 75,03 EUR|Auszahlungsbetrag: 61,25 EUR',
+     'Versicherungsleistung', 0, {}),
 ]
 
 DRAW = """async ([name,body,index])=>{
@@ -102,7 +110,7 @@ DRAW = """async ([name,body,index])=>{
  }
  const result=await recognizeOptimized(window.corpusWorker,source);
  const parsed=mergeOCRFields(interpretDoc(result.data.text),(result.alternatives||[]).map(interpretDoc));
- return {kind:parsed.meta.kind,amount:parsed.amount||0,text:result.data.text,confidence:result.data.confidence};
+ return {kind:parsed.meta.kind,amount:parsed.amount||0,text:result.data.text,confidence:result.data.confidence,observed:parsed.meta.observedAmounts};
 }"""
 
 
@@ -137,10 +145,12 @@ class ImageCorpus(unittest.TestCase):
 
 
 def make_case(index,fixture):
-    label,body,kind,amount=fixture
+    label,body,kind,amount,*observations=fixture
     def check(self):
         result=self.page.evaluate(DRAW,[label,body,index])
         self.assertEqual((result['kind'],result['amount']),(kind,amount),result)
+        if observations:
+            self.assertEqual(result['observed'],observations[0],result)
     return check
 
 

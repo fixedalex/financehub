@@ -116,3 +116,10 @@ test('Prognose ordnet bestätigte Zahlung der Zinswechselrate centgenau zu',()=>
  const r=forecast({start:'2027-01-01',months:120,opening:0,credits:[loan],rows});
  assert.deepEqual([r[1].loans,r[1].booked,r[1].net],[-70000,-10000,-80000]);
 });
+
+test('Kreditvergleich verursacht keine zweite Zahlung in der Liquiditätsplanung',()=>{
+ const loans=[{...baseline,id:'active'}, {...baseline,id:'comparison',annualBps:280,comparisonOnly:true}];
+ const rows=forecast({start:baseline.start,months:12,opening:0,credits:loans});
+ assert.equal(rows[0].loans,-60598);
+ assert.notEqual(scheduleLoan(loans[1]).interestTotal,scheduleLoan(loans[0]).interestTotal);
+});

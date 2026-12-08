@@ -50,7 +50,7 @@ globalThis.FinanceHubProperty = (() => {
     row.utilities=signed(row.utilities+lease.utilities);
    }
   }
-  for(const loan of loans.filter(item=>item.property===property.id&&!item.inactive)){
+  for(const loan of loans.filter(item=>item.property===property.id&&FinanceHubCore.isPlannedLoan(item))){
    for(const payment of FinanceHubCore.scheduleLoan(loan).rows){
     if(payment.date.startsWith(year+'-')){
      const item=months[Number(payment.date.slice(5,7))-1];
@@ -77,7 +77,7 @@ globalThis.FinanceHubProperty = (() => {
   validateRental(profile);
   if(property.id!==profile.propertyId)throw new RangeError('Objektprofil gehört zu einer anderen Immobilie.');
   let debt=0;
-  for(const loan of loans.filter(item=>item.property===property.id&&!item.inactive)){
+  for(const loan of loans.filter(item=>item.property===property.id&&FinanceHubCore.isPlannedLoan(item))){
    const balance=FinanceHubCore.scheduleLoan(loan).rows.filter(row=>row.date<=closing).at(-1)?.balance ?? loan.principal;
    debt=signed(debt+balance);
   }
