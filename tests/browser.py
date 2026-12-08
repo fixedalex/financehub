@@ -402,5 +402,253 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
 
 
+    def test_rc1_integrity_manifest_migrates_losslessly(self):
+        p = self.page
+        p.evaluate("""async password=>{
+         const s=crypto.getRandomValues(new Uint8Array(16)),k=await derive(password,s);
+         const sections={data:[],accounts:['Konto RC1'],rules:[],docs:[]};
+         const parts={};
+         async function add(name,value){
+          const iv=crypto.getRandomValues(new Uint8Array(12));
+          const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(name)},
+           k,enc.encode(JSON.stringify(value)));
+          parts[name]={iv:b64(iv),cipher:b64(new Uint8Array(cipher))};
+         }
+         for(const [name,value] of Object.entries(sections))await add(name,value);
+         await add('__integrity',Object.keys(parts).sort().map(name=>[name,parts[name].iv]));
+         const tx=db.transaction(['vault','parts'],'readwrite');
+         for(const [name,part] of Object.entries(parts))tx.objectStore('parts').put(part,name);
+         tx.objectStore('vault').put({storage:3,version:2,integrity:2,salt:b64(s),names:Object.keys(parts)},'main');
+         await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no});
+        }""", PASSWORD)
+        p.reload()
+        self.unlock()
+        self.assertEqual(p.evaluate('[vaultEnvelope.version,accounts]'), [3,['Konto RC1']])
+        p.reload()
+        self.unlock()
+        self.assertEqual(p.evaluate('accounts'), ['Konto RC1'])
+
+    def test_authenticated_malformed_records_are_rejected(self):
+        self.unlock(new=True)
+        self.assertTrue(self.page.evaluate("""async ()=>{
+         const malformed=await seal({...state(),data:[{
+          id:'broken',date:'2025-02-31',type:'out',cents:1000,description:'Synthetisch'
+         }]},secret,salt);
+         try{await openVault(malformed,secret);return false}catch(error){return error.message.includes('Buchungen')}
+        }"""))
+
+    def test_v3_cannot_be_downgraded_by_stripping_header(self):
+        self.unlock(new=True)
+        for version in (2, 3):
+            with self.subTest(version=version):
+                self.assertTrue(self.page.evaluate("""async version=>{
+                 const copy=structuredClone(vaultEnvelope);copy.version=version;
+                 delete copy.integrity;delete copy.parts.__integrity;
+                 try{await openVault(copy,secret);return false}catch{return true}
+                }""", version))
+
+    def test_ciphertext_and_part_names_are_authenticated(self):
+        self.unlock(new=True)
+        cases = {
+            'ciphertext': "copy.parts.accounts.cipher=(copy.parts.accounts.cipher[0]==='A'?'B':'A')+copy.parts.accounts.cipher.slice(1);",
+            'swap': "[copy.parts.accounts,copy.parts.docs]=[copy.parts.docs,copy.parts.accounts];",
+            'additional': "copy.parts.impostor=copy.parts.accounts;",
+            'manifest': "copy.parts.__integrity.iv=copy.parts.docs.iv;",
+        }
+        for label, change in cases.items():
+            with self.subTest(change=label):
+                self.assertTrue(self.page.evaluate("""async ()=>{
+                 const copy=structuredClone(vaultEnvelope);""" + change + """
+                 try{await openVault(copy,secret);return false}catch{return true}
+                }"""))
+
+    def test_missing_vault_header_does_not_offer_fresh_setup(self):
+        self.unlock(new=True)
+        self.page.evaluate("""async ()=>{
+          const tx=db.transaction('vault','readwrite');tx.objectStore('vault').delete('main');
+          await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no});
+        }""")
+        self.page.reload()
+        expect(self.page.locator('#gateText')).to_contain_text('Datenspeicher nicht verfügbar')
+        expect(self.page.locator('#unlockForm')).to_be_hidden()
+
+    def test_indexeddb_abort_keeps_previous_revision_and_rows(self):
+        self.unlock(new=True)
+        self.booking()
+        result = self.page.evaluate("""async ()=>{
+         const revision=storedHeader.revision;
+         const original=IDBObjectStore.prototype.put;
+         let staged=false;
+         IDBObjectStore.prototype.put=function(value,key){
+          const request=original.call(this,value,key);
+          if(this.name==='vault'&&key==='main'){staged=true;this.transaction.abort()}
+          return request;
+         };
+         try{
+          await persist({...state(),data:[]});
+          return [false,false,false];
+         }catch{
+          return [staged,storedHeader.revision===revision,data.length===1];
+         }finally{IDBObjectStore.prototype.put=original}
+        }""")
+        self.assertEqual(result, [True, True, True])
+        self.page.reload()
+        self.unlock()
+        expect(self.page.locator('#recent')).to_contain_text('CI Testbuchung')
+
+    def test_lock_discards_scan_form_and_previews(self):
+        self.unlock(new=True)
+        self.scan(text_pdf())
+        p = self.page
+        p.locator('#docText').fill('Synthetische vertrauliche Notiz')
+        p.locator('#settingsBtn').click()
+        p.locator('#lock').click()
+        expect(p.locator('#gate')).to_be_visible()
+        self.assertEqual(p.evaluate('[docs.length,pages.length,originalFile,generatedPDF,verifiedFiles.size]'),
+                         [0,0,None,None,0])
+        expect(p.locator('#docText')).to_have_value('')
+
+    def test_search_combines_terms_and_paginates(self):
+        self.unlock(new=True)
+        p = self.page
+        p.evaluate("""()=>{docs=Array.from({length:105},(_,i)=>({id:String(i),name:'Synthetisch '+i,
+          text:i===104?'Große Prüfung Alpha':'Übliche Notiz Beta',invoice:{}}));extras()}""")
+        p.locator('[data-page=archive]').click()
+        expect(p.locator('#docs article')).to_have_count(50)
+        p.locator('#archiveNext').click()
+        expect(p.locator('#archiveCount')).to_contain_text('51–100')
+        p.locator('#docSearch').fill('PRUFUNG grosse alpha')
+        expect(p.locator('#docs article')).to_have_count(1)
+        expect(p.locator('#docs')).to_contain_text('104')
+        p.locator('#docSearch').fill('Alpha Beta')
+        expect(p.locator('#docs article')).to_have_count(0)
+
+    def test_ocr_field_evidence_rejects_conflict_and_single_guess(self):
+        self.unlock(new=True)
+        result = self.page.evaluate("""()=>{
+         const base={meta:{kind:'Rechnung'},vendor:'Synthetisch',date:'2025-01-02',amount:1234};
+         const alternative={...base,vendor:'synthetisch',number:'REF-12345',amount:1400};
+         const disagreement=mergeOCRFields(base,[alternative]);
+         const single=mergeOCRFields(base,[{...base,number:'REF-12345'}]);
+         const agreed=mergeOCRFields(base,[{...base,number:'REF-12345'},{...base,number:'REF-12345'}]);
+         return [disagreement.amount,disagreement.meta.evidence.amount,
+          single.number,single.meta.evidence.number,agreed.number,agreed.meta.evidence.number];
+        }""")
+        self.assertEqual(result, [None,'Widerspruch',None,'Nicht übernommen','REF-12345','Übereinstimmend'])
+
+    def test_parser_document_layouts_and_missing_fields(self):
+        self.unlock(new=True)
+        fixtures = [
+            ('invoice', INVOICE, 'Rechnung', 1234),
+            ('english invoice', 'Example Services Ltd\nInvoice number INV-12345\nInvoice date: 2025-01-02\nAmount due 120.00 EUR', 'Rechnung', 12000),
+            ('tax notice', 'Finanzamt Musterregion\nSteuerbescheid für das vergangene Kalenderjahr\nFestgesetzte Einkommensteuer', 'Steuerbescheid', 0),
+            ('lease', 'Wohnraum Mietvertrag über eine Wohnung\nVermieter und Mieter vereinbaren die Nutzungsbedingungen.', 'Vertrag / Vertragsänderung', 0),
+            ('insurance policy', 'Versicherungsschein\nVersicherungsnummer 123456789\nVersicherungsschutz ab Januar.', 'Vertrag / Vertragsänderung', 0),
+            ('cancellation receipt', 'Wir haben Ihre Kündigung erhalten. Der Kundenservice wird das Schreiben bearbeiten.', 'Kündigungseingang', 0),
+            ('cancellation end', 'Bestätigung Ihrer Kündigung. Ihr Vertrag endet am 31.12.2025. Vielen Dank für Ihre Nachricht.', 'Kündigung / Vertragsende', 0),
+            ('salary', 'Gehaltsabrechnung für Januar\nArbeitgeber Musterfirma\nBrutto 2000,00 EUR\nNetto 1400,00 EUR', 'Gehaltsabrechnung', 0),
+            ('bank statement', 'Kontoauszug für Standardkonto\nEröffnungsbestand und Schlussbestand für Januar', 'Kontoauszug', 0),
+            ('ordinary letter', 'Sehr geehrte Kundin\nWir senden Ihnen die angeforderten Unterlagen zu. Beste Grüße.', 'Allgemeines Schreiben', 0),
+            ('OCR noise', 'xx I11 0x 12,34', 'Allgemeines Schreiben', 0),
+            ('conflicting totals', INVOICE+'\nRechnungsbetrag 99,00 EUR', 'Rechnung', 0),
+            ('conflicting receipt', 'Muster Marktstand\nKassenbon vom 02.01.2025\nGesamtbetrag 12,34 EUR\nBarzahlung 14,00 EUR', 'Kassenbon', 0),
+            ('receipt', 'Muster Marktstand\nKassenbon vom 02.01.2025\nGesamtbetrag 12,34 EUR\nBarzahlung 12,34 EUR', 'Kassenbon', 1234),
+        ]
+        for label, text, kind, amount in fixtures:
+            with self.subTest(layout=label):
+                result = self.page.evaluate("text=>{const r=interpretDoc(text);return [r.meta.kind,r.amount]}", text)
+                self.assertEqual(result, [kind,amount])
+
+    def test_composable_photo_ocr_on_two_degraded_pages(self):
+        self.unlock(new=True)
+        self.offline()
+        self.scan()
+        p = self.page
+        files = []
+        for name, line in [('one', 'Musterwerk Rechnung'), ('two', 'Erkannte zweite Seite')]:
+            image = p.evaluate("""line=>{
+             const c=document.createElement('canvas');c.width=950;c.height=460;
+             const ctx=c.getContext('2d');ctx.fillStyle='#777';ctx.fillRect(0,0,c.width,c.height);
+             ctx.fillStyle='#dedede';ctx.fillRect(35,25,870,410);
+             ctx.filter='blur(0.7px)';ctx.fillStyle='#444';ctx.font='42px sans-serif';
+             [line,'Synthetische Dokumentenprobe','Gesamtbetrag 12,34 EUR'].forEach((value,i)=>ctx.fillText(value,80,115+i*100));
+             return c.toDataURL('image/png').split(',')[1];
+            }""", line)
+            files.append({'name':name+'.png','mimeType':'image/png','buffer':base64.b64decode(image)})
+        p.locator('#docFile').set_input_files(files)
+        expect(p.locator('#pageList')).to_contain_text('Seite 2')
+        p.locator('#ocr').click()
+        expect(p.locator('#ocrResult')).to_contain_text('Text erkannt', timeout=90000)
+        text = p.locator('#docText').input_value().lower()
+        self.assertIn('musterwerk',text)
+        self.assertIn('zweite seite',text)
+
+    def test_booking_category_requires_explicit_learning_and_can_be_reused(self):
+        self.unlock(new=True)
+        p = self.page
+        p.locator('[data-page=capture]').click()
+        p.locator('#newOut').click()
+        p.locator('#description').fill('Muster-Werkstatt')
+        p.locator('#category').fill('Auto')
+        p.locator('#amount').fill('11.22')
+        p.locator('#learnCategory').check()
+        p.get_by_role('button',name='Speichern',exact=True).click()
+        expect(p.locator('#recent')).to_contain_text('Muster-Werkstatt')
+        p.reload()
+        self.unlock()
+        p.locator('[data-page=capture]').click()
+        p.locator('#newOut').click()
+        p.locator('#description').fill('muster-werkstatt')
+        expect(p.locator('#category')).to_have_value('Auto')
+        p.locator('#description').fill('anderer synthetischer Text')
+        expect(p.locator('#category')).to_have_value('')
+
+    def test_property_unit_and_loan_ui_round_trip(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#propertyName').fill('Testimmobilie')
+        p.locator('#propertyCost').fill('250000')
+        p.locator('#propertyUnits').fill('Nord\nSüd')
+        p.locator('#propertyForm').get_by_role('button', name='Immobilie speichern').click()
+        expect(p.locator('#propertyList')).to_contain_text('Testimmobilie')
+        p.locator('[data-page=capture]').click()
+        p.locator('#newIn').click()
+        p.locator('#description').fill('Synthetische Miete')
+        p.locator('#amount').fill('250')
+        p.locator('#category').fill('Mieteinnahmen')
+        p.locator('#bookProperty').select_option(label='Testimmobilie')
+        p.locator('#bookUnit').select_option(label='Nord')
+        p.get_by_role('button',name='Speichern',exact=True).click()
+        expect(p.locator('#recent')).to_contain_text('Synthetische Miete')
+        p.locator('[data-page=assets]').click()
+        expect(p.locator('#propertyList')).to_contain_text('Nord · Einnahmen 250,00')
+        for field,value in [('Name','Testkredit'),('Principal','1000'),('Rate','0'),('Payment','400'),('Start','2025-01-31'),('Extra','1;250')]:
+            p.locator('#credit'+field).fill(value)
+        p.locator('#creditProperty').select_option(label='Testimmobilie')
+        p.locator('#creditForm').get_by_role('button',name='Kreditplan speichern').click()
+        expect(p.locator('#creditRows tr')).to_have_count(2)
+        expect(p.locator('#creditRows')).to_contain_text('28.02.2025')
+        p.reload()
+        self.unlock()
+        self.assertEqual(p.evaluate('[properties[0].units.length,credits.length,Boolean(data[0].unitId)]'),[2,1,True])
+
+    def test_contract_contribution_change_and_reminder(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#contractName').fill('Synthetischer Planvertrag')
+        p.locator('#contractAmount').fill('20')
+        today=p.evaluate('today()')
+        p.locator('#contractStart').fill(today)
+        p.locator('#contractNotice').fill(today)
+        p.locator('#contractChanges').fill(today+';25,50')
+        p.locator('#contractForm').get_by_role('button',name='Vertrag speichern').click()
+        expect(p.locator('#contractMonthly')).to_contain_text('25,50')
+        expect(p.locator('#planRows tr').first).to_contain_text('25,50')
+        p.locator('[data-page=dash]').click()
+        expect(p.locator('#contractReminders')).to_contain_text('Synthetischer Planvertrag')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

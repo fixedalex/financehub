@@ -17,11 +17,15 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/core.test.cjs
       - run: python tests/browser.py
       - name: Paket für lokale Nutzung erstellen
-        run: zip -q -r FinanceHub-V3.0-RC1.zip index.html sw.js manifest.json icon-192.png icon-512.png vendor README.md RELEASE-V3.0-RC1.md
+        run: zip -q -r FinanceHub-V3.0-RC2.zip index.html core.js planning.js sw.js manifest.json icon-192.png icon-512.png vendor README.md ROADMAP.md docs
       - uses: actions/upload-artifact@v4
         with:
-          name: FinanceHub-V3.0-RC1
-          path: FinanceHub-V3.0-RC1.zip
+          name: FinanceHub-V3.0-RC2
+          path: FinanceHub-V3.0-RC2.zip
           if-no-files-found: error

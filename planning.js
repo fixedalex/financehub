@@ -17,12 +17,12 @@ function fillSelect(id, items, selected, title) {
 }
 
 function renderPlanning() {
- const year = $('objectYear').value || today().slice(0,4);
- const initial = data.reduce((sum,row) => row.date < today() ?
+ const now=today(),year = $('objectYear').value || now.slice(0,4);
+ const initial = data.reduce((sum,row) => row.date < now ?
   sum + (row.type === 'in' ? row.cents : -row.cents) : sum, 0);
  try {
   const opening = $('planOpening').value ? planMoney('planOpening') : initial;
-  const result = FinanceHubCore.forecast({start:today(), months:Number($('planMonths').value),
+  const result = FinanceHubCore.forecast({start:now, months:Number($('planMonths').value),
    opening, rules, contracts, docs, rows:data});
   $('planResult').textContent = 'Start ' + eur(opening) + ' · Prognosesaldo ' + eur(result.at(-1).balance);
   $('planRows').replaceChildren(...result.map(row => {
@@ -65,6 +65,7 @@ function renderPlanning() {
  }
  fillSelect('creditProperty',properties,$('creditProperty').value,'Keine Immobilie');
  fillSelect('contractProperty',properties,$('contractProperty').value,'Keine Immobilie');
+ fillSelect('contractRuleId',rules.filter(r=>r.type==='out'),$('contractRuleId').value,'Keine Buchungsregel');
  fillSelect('contractVehicle',vehicles,$('contractVehicle').value,'Kein Fahrzeug');
  fillSelect('docContract',contracts,$('docContract').value,'Kein Vertrag');
  fillSelect('bookVehicle',vehicles,$('bookVehicle').value,'Kein Fahrzeug');

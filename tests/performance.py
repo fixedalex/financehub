@@ -11,11 +11,10 @@ from browser import ROOT, PASSWORD, TestHandler, TestServer
 from functools import partial
 
 
-def engine(page):
-    return page.evaluate("""async () => {
+def engine(page, attach_size):
+    return page.evaluate("""async attachSize => {
       const t=performance.now();
       const elapsed=()=>Math.round(performance.now()-t);
-      const attachSize=2048;
       const data=Array.from({length:10000},(_,i)=>({
         id:'b'+i,date:'2025-'+String(1+i%12).padStart(2,'0')+'-15',cents:1000+i%80,
         type:i%4?'out':'in',description:'Synthetische Buchung '+i,category:'Lastprobe',
@@ -61,7 +60,7 @@ def engine(page):
         backup_verify_ms:verified-exported,restore_save_ms:restoredAt-verified,backup_bytes:blob.size,
         origin_usage_bytes:measured.usage,attachment_bytes:attachSize};
       return window.metrics;
-    }""")
+    }""", attach_size)
 
 
 def main():
@@ -78,7 +77,7 @@ def main():
             page.locator('#unlockForm button').click()
             page.locator('#gate').wait_for(state='hidden')
             page.wait_for_function('!!navigator.serviceWorker.controller')
-            metrics = engine(page)
+            metrics = engine(page, int(os.getenv('ATTACHMENT_BYTES', '2048')))
             cdp = page.context.new_cdp_session(page)
             metrics['renderer_heap_used_bytes'] = int(cdp.send('Runtime.getHeapUsage')['usedSize'])
             started = time.monotonic()

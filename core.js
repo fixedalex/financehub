@@ -13,7 +13,7 @@ globalThis.FinanceHubCore = (() => {
   if (!isoDate(date) || !Number.isInteger(months) || Math.abs(months) > 12000) {
    throw new RangeError('Ungültiger Monatstermin');
   }
-  const [year, month, day] = date.split('-').map(Number);
+  const [, month, day] = date.split('-').map(Number);
   const target = new Date(date + 'T00:00:00Z');
   target.setUTCDate(1);
   target.setUTCMonth(month - 1 + months);
@@ -47,7 +47,7 @@ globalThis.FinanceHubCore = (() => {
   const rows = [];
   let balance = principal, interestTotal = 0;
   for (let month = 1; month <= months && balance > 0; month++) {
-   const interest = Math.round(balance * annualBps / 120000);
+   const interest = Number((BigInt(balance) * BigInt(annualBps) + 60000n) / 120000n);
    const due = balance + interest;
    const regular = Math.min(due, payment);
    const extra = Math.min(due - regular, additional.get(month) || 0);
@@ -98,9 +98,11 @@ globalThis.FinanceHubCore = (() => {
   const openContractMonths = new Set();
   for (const d of docs) {
    const i = d.invoice;
+   if (d.contractId && ['open','paid'].includes(i?.status) && isoDate(i.due)) {
+    openContractMonths.add(d.contractId + '/' + i.due.slice(0, 7));
+   }
    if (i?.status !== 'open' || !Number.isSafeInteger(i.amount) || i.amount <= 0) continue;
    const due = isoDate(i.due) && i.due > start ? i.due : start;
-   if (d.contractId && isoDate(i.due)) openContractMonths.add(d.contractId + '/' + i.due.slice(0, 7));
    record(due, 'invoices', -i.amount);
   }
   const ruleIds = new Set(rules.map(r => r.id));
