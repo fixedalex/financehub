@@ -3,6 +3,7 @@ import base64
 import io
 import os
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -32,6 +33,13 @@ class VersionedHandler(TestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if self.server.unreachable:
+            self.close_connection=True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
         if self.server.missing and urlsplit(self.path).path==PRODUCTION_PREFIX+self.server.missing:
             self.send_error(404)
             return
@@ -53,6 +61,7 @@ class UpgradeTests(unittest.TestCase):
         cls.server=TestServer(('127.0.0.1',0),VersionedHandler)
         cls.server.current_root=ROOT
         cls.server.missing=''
+        cls.server.unreachable=False
         cls.url=f'http://127.0.0.1:{cls.server.server_port}{PRODUCTION_PREFIX}'
         threading.Thread(target=cls.server.serve_forever,daemon=True).start()
         cls.playwright=sync_playwright().start()
@@ -69,8 +78,14 @@ class UpgradeTests(unittest.TestCase):
     def setUp(self):
         self.server.current_root=ROOT
         self.server.missing=''
+        self.server.unreachable=False
         self.ctx=self.browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
         self.addCleanup(self.ctx.close)
+
+    def set_offline(self,offline):
+        # Older Chromium CDP may keep a worker's fetch network-active while its tab is offline.
+        self.server.unreachable=offline
+        self.ctx.set_offline(offline)
 
     def page(self,old=False):
         self.server.current_root=self.old if old else ROOT
@@ -173,7 +188,7 @@ class UpgradeTests(unittest.TestCase):
          const next={...state(),data:[...data,{...data[0],id:'v3-only',description:'Nur in V3'}]};
          await persist(next);apply(next)
         }""")
-        self.ctx.set_offline(True)
+        self.set_offline(True)
         upgraded.reload()
         expect(upgraded.locator('header small')).to_have_text('PERSONAL FINANCE · V3.0.0')
         self.unlock(upgraded)
@@ -181,7 +196,7 @@ class UpgradeTests(unittest.TestCase):
         # Observe the change from the V3 controller before enabling the V2 deployment.
         upgraded.evaluate('window.previousController=navigator.serviceWorker.controller')
         self.server.current_root=self.old
-        self.ctx.set_offline(False)
+        self.set_offline(False)
         upgraded.evaluate('navigator.serviceWorker.getRegistration().then(r=>r.update())')
         upgraded.wait_for_function("""async()=>{
          const keys=await caches.keys();
@@ -248,10 +263,10 @@ class UpgradeTests(unittest.TestCase):
         }""")
         self.assertEqual(page.evaluate('data[0].id'),'legacy-booking')
         self.assertTrue(page.evaluate("caches.keys().then(keys=>keys.includes('financehub-v230')&&!keys.includes('financehub-v300'))"))
-        self.ctx.set_offline(True)
+        self.set_offline(True)
         page.reload()
         expect(page.locator('header small')).to_contain_text('V2.3.0')
-        self.ctx.set_offline(False)
+        self.set_offline(False)
         self.server.missing=''
         self.install_update(page,ROOT)
         page.close()
@@ -271,11 +286,11 @@ class UpgradeTests(unittest.TestCase):
         expect(page.locator('#unlockForm')).to_be_hidden()
         self.assertFalse(page.evaluate("""async()=>
          (await indexedDB.databases()).some(db=>db.name==='financehub-secure-v3')"""))
-        self.ctx.set_offline(True)
+        self.set_offline(True)
         page.reload()
         expect(page.locator('#gateText')).to_contain_text('Update noch nicht vollständig')
         expect(page.locator('#unlockForm')).to_be_hidden()
-        self.ctx.set_offline(False)
+        self.set_offline(False)
         self.server.missing=''
         page.reload()
         self.unlock(page)
