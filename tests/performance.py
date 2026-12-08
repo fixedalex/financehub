@@ -4,6 +4,7 @@ import functools
 import json
 import os
 import platform
+import sys
 import threading
 import time
 from pathlib import Path
@@ -68,10 +69,10 @@ FIXTURE = """async ({count,orders}) => {
 }"""
 
 
-def measure(browser, root, count, orders):
+def measure(browser, root, count, orders, reload_runs):
     server = TestServer(('127.0.0.1', 0), functools.partial(TestHandler, directory=str(root)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, service_workers='block')
     try:
         page = ctx.new_page()
         page.set_default_timeout(120000)
@@ -80,11 +81,12 @@ def measure(browser, root, count, orders):
         page.locator('#confirmPass').fill(PASSWORD)
         page.locator('#unlockForm button').click()
         page.locator('#gate').wait_for(state='hidden')
-        page.wait_for_function('!!navigator.serviceWorker.controller')
+        print(f'{root.name}: Daten erzeugen und speichern', file=sys.stderr, flush=True)
         result = page.evaluate(FIXTURE, {'count': count, 'orders': orders})
         reference = page.evaluate('benchmarkReference.slice(0,128)')
         loads = []
-        for _ in range(3):
+        for index in range(reload_runs):
+            print(f'{root.name}: Entsperrprobe {index + 1}', file=sys.stderr, flush=True)
             start = time.monotonic()
             page.reload()
             page.locator('#password').fill(PASSWORD)
@@ -95,6 +97,7 @@ def measure(browser, root, count, orders):
         assert page.evaluate('[docs.length,data.length]') == [count, orders]
         cdp = ctx.new_cdp_session(page)
         result['heap_after_unlock_bytes'] = int(cdp.send('Runtime.getHeapUsage')['usedSize'])
+        print(f'{root.name}: Suche, Anhang, Sicherung und Rücksicherung', file=sys.stderr, flush=True)
         result.update(page.evaluate("""async ({count,reference})=>{
          const id='d'+(count-1),t=performance.now();
          const content=typeof readAttachment==='function'?await readAttachment(id):docs.at(-1).content;
@@ -128,15 +131,17 @@ def measure(browser, root, count, orders):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path)
+    parser.add_argument('--candidate', type=Path, default=ROOT)
     parser.add_argument('--documents', type=int, default=5000)
     parser.add_argument('--bookings', type=int, default=10000)
+    parser.add_argument('--reload-runs', type=int, default=3)
     args = parser.parse_args()
     roots = [('RC2', args.baseline.resolve())] if args.baseline else []
-    roots.append(('RC3', ROOT))
+    roots.append(('RC3', args.candidate.resolve()))
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for label, root in roots:
-            info = measure(browser, root, args.documents, args.bookings)
+            info = measure(browser, root, args.documents, args.bookings, args.reload_runs)
             print(json.dumps({'version': label, 'chromium': browser.version, 'platform': platform.platform(), **info}), flush=True)
         browser.close()
 

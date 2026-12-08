@@ -1,29 +1,22 @@
-# Roadmap nach FinanceHub V3.0 RC2
+# Roadmap nach FinanceHub V3.0 RC3
 
-## Vor einer Freigabe
+## Vor produktiver Freigabe
 
-- [ ] Den RC anhand der manuellen Android-Checkliste auf mindestens einem aktuellen und einem älteren Gerät abnehmen. Kamera, Prozessverlust, Gerätesperre, Passkeys und Speicherdruck sind bisher nicht real geprüft.
-- [ ] V3-Backup und Migration mit größeren, unterschiedlichen Foto- und PDF-Archiven prüfen. Streaming-Import mit geringerem Spitzenverbrauch und eine unabhängige Sicherheitsprüfung einplanen.
-- [ ] Auf dem RC2-Testbestand aufbauen. Das Ziel von mindestens 300 aussagekräftigen Fällen ist offen. Die fehlenden Fälle nach Fehlermodellen und Nutzungsabläufen ergänzen, nicht durch Kombinationen ohne neue Aussage.
-- [ ] Den PWA-Wechsel zwischen RC1 und RC2 mit intaktem und beschädigtem Cache auf physischen Geräten testen. Mehr Geräteprofile und unabhängige Chromium-Versionen abdecken.
+- [ ] Die Android-Abnahme auf einem aktuellen und auf einem leistungsschwächeren physischen Gerät durchführen. Kamera, Gerätesperre, Passkeys, Prozessabbruch, PWA-Update und Speicherdruck bleiben offen.
+- [ ] Eine unabhängige Sicherheitsprüfung durchführen. Backup und Kennwortwechsel mit unterbrochenen Browserprozessen und speicherarmen Geräten testen.
+- [ ] Aus den synthetischen Testfällen ein reproduzierbares Regressionskorpus pflegen. Handschrift, Mischsprachen, stark zerrissene Texte, dunkle Kanten und mehrseitige gescannte PDFs brauchen zusätzliche echte Bild-OCR-Tests.
 
-## Dokumente und Zahlungen
+## Tresor und Performance
 
-- [ ] Beleuchtung, Drehung, mehrere Dokumente im Bild, Handschrift und unterschiedliche Tabellenformen mit einem lizenzierten synthetischen Korpus abdecken. Weitere echte OCR-Tests für gescannte PDFs, Sprachmischung und Konflikte zwischen Seiten.
-- [ ] Probabilistische Feldkalibrierung anhand gelabelter Daten untersuchen. RC2 zeigt übereinstimmende, einzelne, widersprüchliche und manuell bearbeitete Evidenz.
-- [ ] Abgleich von Teilzahlungen, Sammelzahlungen, mehreren Konten, Gutschriften und wiederholten CSV-Importen erweitern. Die derzeitige Zuordnung arbeitet konservativ mit einem Rechnungsbetrag und einer Ausgabe.
-- [ ] Vollständige Bearbeitung und nachvollziehbare Änderungshistorie für bestehende Dokumentzuordnungen ergänzen. Mehrere Vorschläge und Umlagerung zwischen Objekten explizit in der Oberfläche abbilden.
+- [ ] Volltext und Dokumentmetadaten getrennt von den Buchungsdaten paginiert entschlüsseln, wenn Archive mit sehr langen OCR-Texten an die Speichergrenze geraten. RC3 lädt den vollständigen Metadatenindex für Suche und Summen. Dateibytes lädt es einzeln.
+- [ ] Backup und Kennwortwechsel mit einem authentifizierten Stromformat verarbeiten. Aktuell müssen Export, Import und vollständige Integritätsprüfung mit dem gesamten Archiv umgehen.
+- [ ] Größere und unterschiedlich verteilte Archive auf Android messen. Zusätzlich Langzeitbetrieb, wiederholte Suchanfragen, deaktivierten Speicherzugriff und Origin-Bereinigung prüfen.
 
-## Finanzen, Fahrzeuge und Immobilien
+## Finanzen und Dokumente
 
-- [ ] Kreditpläne bearbeiten und archivieren. Soll-/Ist-Zahlungen, variable Zinssätze, Gebühren und konkrete Anschlussfinanzierungen modellieren. Kreditpläne nach expliziter Zuordnung und Doppelzählungsprüfung in die Liquiditätsprognose integrieren.
-- [ ] Für Fahrzeuge eine datierte Kilometerhistorie und getrennte Zeitreihen für Versicherung, Steuer und Werkstatt anlegen. RC2 verwendet die erfassten Kilometerstände und die zugeordneten Buchungen für Kosten pro Kilometer.
-- [ ] Immobilienauswertungen zu Umlagen, Leerstand, Betriebskostenabrechnung, Instandhaltung und Darlehensrestschulden bündeln. Die aktuelle Rendite ist Cashflow im ausgewählten Jahr geteilt durch Anschaffungskosten, ohne Hochrechnung. Kreditpläne und manuelle Bewertungen sind getrennt sichtbar.
-- [ ] Vertragsdokumente direkt je Vertrag durchsuchen und historisierte Statusänderungen ergänzen. Zuordnungen werden bisher bei der Erfassung bestätigt. Benachrichtigungen außerhalb der App sind nicht vorgesehen.
-- [ ] Fixkostenregeln für Unterbrechungen, abweichende Zahlungstage und versionierte Kategorieänderungen weiterentwickeln. Liquiditätsannahmen für unregelmäßige Einnahmen und Szenarien ergänzen.
-
-## Last und Wartbarkeit
-
-- [ ] Archivlast mit echten Dateistrukturen in mehreren Größenklassen sowie Kalt-/Warmläufen auf Android vergleichen. Datensatzgröße und Wiederholungszahl immer dokumentieren.
-- [ ] Das vollständige Entschlüsseln großer Archive beim Öffnen durch bedarfsgesteuertes Laden von Anhängen und getrennten Metadatenindex ersetzen, sobald Migration und Rollback verlässlich getestet sind.
-- [ ] Die bisherige Inline-Anwendung in weitere testbare Module aufteilen und die Auslieferung von OCR/PDF-Abhängigkeiten mit dokumentierten Aktualisierungsprüfungen versehen.
+- [ ] Gutschriften auf mehrere Rechnungen aufteilen und Sammelzahlungen auf mehrere Belege zuordnen. RC3 ordnet eine Gutschrift einer Zielrechnung zu und erlaubt mehrere Zahlungen je Rechnung.
+- [ ] Bei Kreditplänen Soll-/Ist-Restschuld mit Rückständen, variablen Zinsen, Gebühren und Anschlussfinanzierung modellieren. Die Prognose berücksichtigt künftige Plantermine und explizit verknüpfte Buchungen. Vergangene ungebuchte Raten werden nicht als Rückstand angenommen. Bei Belegen ohne bereits eindeutig kreditverknüpfte Buchung bleibt ein möglicher Abgleich mit dem Kreditplan manuell.
+- [ ] Immobilien um Betriebskostenabrechnung, Leerstand, Abschreibung und objektspezifische Kreditkennzahlen erweitern. RC3 zeigt Ist-Cashflow und Rendite bezogen auf Anschaffungskosten, ohne Hochrechnung oder Steuerberechnung.
+- [ ] Fahrzeugkosten mit datierter Kilometerhistorie und Vertragsdokumente mit vollständiger Zuordnungshistorie ergänzen.
+- [ ] Fremdwährungen mit expliziter Währung und bestätigtem Umrechnungskurs modellieren. RC3 hält Fremdwährungsbeträge zur manuellen Prüfung zurück.
+- [ ] PDF- und OCR-Bibliotheken regelmäßig aktualisieren und Bibliothekstests mit alten Android-Versionen ausführen.

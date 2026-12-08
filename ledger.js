@@ -17,7 +17,9 @@ globalThis.FinanceHubLedger = (() => {
   const value=String(input??'').trim();
   const match=value.match(/^(\d+)(?:[,.](\d{1,2}))?$/);
   if(!match)throw new RangeError('Eurobetrag mit höchstens zwei Nachkommastellen eingeben');
-  const cents=BigInt(match[1])*100n+BigInt((match[2]||'').padEnd(2,'0'));
+  const integer=match[1].replace(/^0+(?=\d)/,'');
+  if(integer.length>14)throw new RangeError('Eurobetrag zu groß');
+  const cents=BigInt(integer)*100n+BigInt((match[2]||'').padEnd(2,'0'));
   if(cents>BigInt(Number.MAX_SAFE_INTEGER))throw new RangeError('Eurobetrag zu groß');
   return Number(cents);
  }
@@ -81,8 +83,8 @@ globalThis.FinanceHubLedger = (() => {
   const i=doc.invoice||{},s=settlement(doc,ledger);
   if(!s.remaining)return [];
   if(creditKind(doc)){
-   if(i.status!=='open'||doc.creditFor)return [];
-   return [{date:dateOK(i.due)&&i.due>today?i.due:today,cents:s.remaining}];
+   if(i.status!=='open'||!dateOK(i.expectedRefund))return [];
+   return [{date:i.expectedRefund>today?i.expectedRefund:today,cents:s.remaining}];
   }
   if(!payableKind(doc)||i.status!=='open')return [];
   let consumed=s.total;
@@ -107,6 +109,41 @@ globalThis.FinanceHubLedger = (() => {
    const paidDate=status==='paid'?s.lastPayment:'';
    return status===i.status&&paidDate===i.paidDate?doc:{...doc,invoice:{...i,status,paidDate}};
   });
+ }
+
+ function validatePaymentRecords(documents,rows){
+  const wanted=new Map(documents.map(doc=>[doc.id,doc]));
+  for(const doc of documents){
+   const invoice=doc.invoice||{},plan=invoice.installments;
+   if(plan!==undefined){
+    if(!Array.isArray(plan)||plan.length>120||(!payableKind(doc)&&plan.length))throw Error('Ungültiger Ratenplan');
+    let sum=0,last='';
+    for(const entry of plan){
+     if(!entry||!dateOK(entry.date)||entry.date<=last||!centsOK(entry.cents)||!entry.cents)throw Error('Ungültige Rate');
+     sum=addCents(sum,entry.cents);last=entry.date;
+    }
+    if(plan.length&&sum!==invoice.amount)throw Error('Ratensumme stimmt nicht mit Rechnungsbetrag überein');
+   }
+   if(invoice.expectedRefund&&(!creditKind(doc)||!dateOK(invoice.expectedRefund)))throw Error('Ungültiger Erstattungsplan');
+   if(doc.creditFor){
+    const target=wanted.get(doc.creditFor);
+    if(!creditKind(doc)||!target||!payableKind(target)||!centsOK(doc.creditAllocation)||!doc.creditAllocation)
+     throw Error('Ungültige Gutschriftverrechnung');
+   }
+   if(invoice.tracked&&(!centsOK(invoice.amount)||!invoice.amount))throw Error('Ungültiger Belegbetrag');
+  }
+  for(const row of rows){
+   if(row.settlementKind&&row.documentId){
+    const doc=wanted.get(row.documentId);
+    if(!doc||row.settlementKind!==(creditKind(doc)?'refund':'payment')||row.type!==(creditKind(doc)?'in':'out'))
+     throw Error('Ungültige Zahlungszuordnung');
+   }
+  }
+  const ledger=index(documents,rows);
+  for(const doc of documents){
+   if((doc.invoice?.tracked||doc.creditFor||ledger.credits.has(doc.id))&&settlement(doc,ledger).over)
+    throw Error('Überzahlung im Tresor');
+  }
  }
 
  function paymentCandidate(row,doc,remaining,today){
@@ -154,5 +191,5 @@ globalThis.FinanceHubLedger = (() => {
  }
 
  return Object.freeze({parseEuros,installments,creditKind,payableKind,index,settlement,pendingPayments,
-  updateStatuses,paymentCandidate,loanRemainders,propertyMetrics});
+  updateStatuses,validatePaymentRecords,paymentCandidate,loanRemainders,propertyMetrics});
 })();

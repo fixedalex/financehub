@@ -56,6 +56,7 @@ function validateVault(v,allowDeferred=false){
   throw Error('Ungültige Buchungsregeln');
  if(v.docs.some(d=>!d||typeof d.id!=='string'||(typeof d.content!=='string'&&!(allowDeferred&&d.content===undefined)))||
     new Set(v.docs.map(d=>d.id)).size!==v.docs.length)throw Error('Ungültige Dokumente');
+ FinanceHubLedger.validatePaymentRecords(v.docs,v.data);
  return v;
 }
 function decodePart(envelope,key,name,part){
@@ -134,6 +135,7 @@ async function exportVault(){
  try{
   const header=storedHeader,key=secret,envelope=await readVault({full:true,expected:header});
   await openVault(envelope,key);
+  if(lockPending)return;
   download(backupBlob(envelope),'financehub-tresor.json');
  }catch(error){alert('Sicherung fehlgeschlagen: '+error.message)}
  finally{finishWrite()}

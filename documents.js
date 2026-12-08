@@ -97,7 +97,8 @@ function interpretDoc(input){
  }
  if(!['Allgemeines Schreiben','Rechnung'].includes(z.meta.kind)||z.insurance)return z;
  let totalLines=lines.filter(l=>/\b(?:gesam[m]?it?betrag|gesamtbetrag|rechnungsbetrag|bruttobetrag)\b/i.test(l));
- let amounts=totalLines.flatMap(l=>[...l.matchAll(/\b(\d+(?:[.,]\d{3})*[.,]\d{2})\b/g)].map(m=>Math.round(Number(m[1].replace(/[.,](?=\d{3}(?:[.,]|$))/g,'').replace(',','.'))*100)));
+ let amounts=totalLines.flatMap(l=>[...l.matchAll(/(?<![\d.,−-])\b(\d+(?:[.,]\d{3})*[.,]\d{2})(?![\d.,%])/g)].map(m=>Math.round(Number(m[1].replace(/[.,](?=\d{3}(?:[.,]|$))/g,'').replace(',','.'))*100)));
+ if(!Number.isSafeInteger(z.amount)||z.amount<0){z.amount=0;z.receiptPaid=false;w.push('Ungültiger Rechnungsbetrag.')}
  let unique=[...new Set(amounts.filter(a=>Number.isSafeInteger(a)&&a>0))];
  if(unique.length>1&&z.meta.kind==='Rechnung'){
   z.amount=z.net=z.tax=0;z.receiptPaid=false;

@@ -650,5 +650,230 @@ class BrowserTests(unittest.TestCase):
         expect(p.locator('#contractReminders')).to_contain_text('Synthetischer Planvertrag')
 
 
+    def add_payment_document(self, name, amount, kind='Rechnung'):
+        self.scan(text_pdf()+name.encode())
+        p=self.page
+        p.locator('#docName').fill(name)
+        p.locator('#docKind').select_option(kind)
+        p.locator('#ivAmount').fill(amount)
+        if kind=='Rechnung':
+            p.locator('#ivStatus').select_option('open')
+        p.locator('#docAdd').click()
+        expect(p.locator('#docs')).to_contain_text(name)
+
+    def test_attachment_read_is_deferred_to_the_selected_file(self):
+        self.unlock(new=True)
+        self.add_payment_document('Synthetische Datei A','20')
+        self.add_payment_document('Synthetische Datei B','30')
+        self.ctx.add_init_script("""(()=>{
+          window.fileReads=[];
+          const get=IDBObjectStore.prototype.get;
+          IDBObjectStore.prototype.get=function(key){
+           if(this.name==='parts'&&String(key).startsWith('file:'))fileReads.push(key);
+           return get.call(this,key);
+          };
+        })()""")
+        self.page.reload()
+        self.unlock()
+        self.assertEqual(self.page.evaluate('fileReads'),[])
+        p=self.page
+        p.locator('[data-page=archive]').click()
+        expect(p.locator('#docs')).to_contain_text('Synthetische Datei A')
+        with p.expect_download() as downloaded:
+            p.locator('#docs article').filter(has_text='Synthetische Datei A').get_by_role('button',name='Öffnen').click()
+        self.assertEqual(downloaded.value.path().read_bytes(),text_pdf()+b'Synthetische Datei A')
+        self.assertEqual(p.evaluate('fileReads'),p.evaluate("[docs.find(d=>d.name.endsWith(' A')).id].map(id=>'file:'+id)"))
+        self.assertFalse(p.evaluate("Object.entries(vaultEnvelope.parts).some(([k,p])=>k.startsWith('file:')&&p.cipher)"))
+
+    def test_metadata_save_does_not_read_or_encrypt_retained_attachment(self):
+        self.unlock(new=True)
+        self.add_payment_document('Synthetischer Anhang','25')
+        p=self.page
+        old=p.evaluate("vaultEnvelope.parts['file:'+docs[0].id].iv")
+        p.reload()
+        self.unlock()
+        p.evaluate("""()=>{
+          window.fileReads=[];
+          const get=IDBObjectStore.prototype.get;
+          IDBObjectStore.prototype.get=function(key){
+           if(this.name==='parts'&&String(key).startsWith('file:'))fileReads.push(key);
+           return get.call(this,key);
+          };
+        }""")
+        self.booking()
+        self.assertEqual(p.evaluate('fileReads'),[])
+        self.assertEqual(p.evaluate("vaultEnvelope.parts['file:'+docs[0].id].iv"),old)
+
+    def test_tampered_attachment_is_refused_when_opened_and_in_export(self):
+        self.unlock(new=True)
+        self.add_payment_document('Beschädigter synthetischer Anhang','30')
+        p=self.page
+        p.evaluate("""async ()=>{
+         const tx=db.transaction('parts','readwrite'), store=tx.objectStore('parts'), name='file:'+docs[0].id;
+         const get=store.get(name);
+         get.onsuccess=()=>{
+          const part=get.result;
+          part.cipher=(part.cipher[0]==='A'?'B':'A')+part.cipher.slice(1);
+          store.put(part,name);
+         };
+         await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no});
+        }""")
+        p.reload()
+        self.unlock()
+        p.locator('[data-page=archive]').click()
+        p.on('dialog',lambda dialog:dialog.accept())
+        with p.expect_event('dialog') as unreadable:
+            p.locator('#docs').get_by_role('button',name='Öffnen').click()
+        self.assertIn('Dokument konnte nicht geöffnet',unreadable.value.message)
+        p.locator('#settingsBtn').click()
+        with p.expect_event('dialog') as unexportable:
+            p.locator('#export').click()
+        self.assertIn('Sicherung fehlgeschlagen',unexportable.value.message)
+
+    def test_attachment_read_checks_revision_in_second_tab(self):
+        self.unlock(new=True)
+        self.add_payment_document('Datei im parallelen Tab','90')
+        p=self.page
+        tab=self.ctx.new_page()
+        tab.goto(self.url)
+        self.unlock(page=tab)
+        self.booking()
+        self.assertIn('anderen Tab',tab.evaluate("""async ()=>{
+         try{await readAttachment(docs[0].id);return ''}catch(error){return error.message}
+        }"""))
+        tab.close()
+
+    def test_partial_payment_and_installments_round_trip(self):
+        self.unlock(new=True)
+        self.add_payment_document('Synthetischer Ratenkauf','120')
+        p=self.page
+        p.locator('#docs').get_by_role('button',name='Bezahlt markieren').click()
+        p.locator('#payPlanSection summary').click()
+        now=p.evaluate('today()')
+        next_month=p.evaluate('FinanceHubCore.addMonths(today(),1)')
+        p.locator('#payPlan').fill(now+';20\n'+next_month+';100')
+        p.locator('#paySavePlan').click()
+        expect(p.locator('#payDialog')).to_be_hidden()
+        p.locator('#docs').get_by_role('button',name='Bezahlt markieren').click()
+        p.locator('#payAmount').fill('13.57')
+        p.locator('#payConfirm').click()
+        expect(p.locator('#payDialog')).to_be_hidden()
+        p.reload()
+        self.unlock()
+        self.assertEqual(p.evaluate("""()=>{
+         const ledger=FinanceHubLedger.index(docs,data);
+         return [data[0].cents,docs[0].invoice.installments.length,
+           FinanceHubLedger.pendingPayments(docs[0],ledger,today()).map(x=>x.cents)]
+        }"""),[1357,2,[-643,-10000]])
+        p.locator('[data-page=book]').click()
+        p.once('dialog',lambda dialog:dialog.accept())
+        p.get_by_role('button',name='Löschen',exact=True).click()
+        p.wait_for_function("data.length===0")
+        self.assertEqual(p.evaluate('FinanceHubLedger.settlement(docs[0],FinanceHubLedger.index(docs,data)).remaining'),12000)
+
+    def test_credit_offset_and_refund_are_distinct_cash_operations(self):
+        self.unlock(new=True)
+        self.add_payment_document('Rechnung zur Verrechnung','50')
+        self.add_payment_document('Gutschrift zur Verrechnung','14','Gutschrift / Erstattung')
+        p=self.page
+        p.locator('#docs article').filter(has_text='Gutschrift zur Verrechnung').get_by_role('button',name='Gutschrift / Erstattung').click()
+        p.locator('#payTarget').select_option(label='Rechnung zur Verrechnung')
+        p.locator('#payApplyCredit').click()
+        expect(p.locator('#payDialog')).to_be_hidden()
+        self.assertEqual(p.evaluate("""()=>{
+          const ledger=FinanceHubLedger.index(docs,data);
+          return [data.length,FinanceHubLedger.settlement(docs.find(d=>d.name.startsWith('Rechnung')),ledger).remaining]
+        }"""),[0,3600])
+        self.add_payment_document('Gutschrift für Rückzahlung','8.50','Gutschrift / Erstattung')
+        p.locator('#docs article').filter(has_text='Gutschrift für Rückzahlung').get_by_role('button',name='Gutschrift / Erstattung').click()
+        p.locator('#payConfirm').click()
+        expect(p.locator('#payDialog')).to_be_hidden()
+        self.assertEqual(p.evaluate('data.map(x=>[x.type,x.cents,x.settlementKind])'),[['in',850,'refund']])
+
+    def test_loan_link_updates_cash_forecast_and_property_breakdown(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#propertyName').fill('Objekt Kreditprobe')
+        p.locator('#propertyCost').fill('100000')
+        p.locator('#propertyForm').get_by_role('button',name='Immobilie speichern').click()
+        expect(p.locator('#propertyList')).to_contain_text('Objekt Kreditprobe')
+        for field,value in [('Name','Kreditprobe'),('Principal','1000'),('Rate','0'),('Payment','100'),('Start',p.evaluate('today()'))]:
+            p.locator('#credit'+field).fill(value)
+        p.locator('#creditProperty').select_option(label='Objekt Kreditprobe')
+        p.locator('#creditForm').get_by_role('button',name='Kreditplan speichern').click()
+        expect(p.locator('#creditRows tr')).to_have_count(10)
+        p.locator('[data-page=capture]').click()
+        p.locator('#newOut').click()
+        p.locator('#description').fill('Synthetische Kreditrate')
+        p.locator('#category').fill('Kredit')
+        p.locator('#amount').fill('35')
+        p.locator('#bookLoan').select_option(label='Kreditprobe')
+        p.locator('#bookLoanDate').select_option(p.evaluate('today()'))
+        p.get_by_role('button',name='Speichern',exact=True).click()
+        expect(p.locator('#recent')).to_contain_text('Synthetische Kreditrate')
+        p.locator('[data-page=assets]').click()
+        expect(p.locator('#propertyList')).to_contain_text('Schuldendienst 35,00')
+        self.assertEqual(p.evaluate("""()=>{
+         const first=FinanceHubCore.forecast({start:today(),months:12,opening:0,credits,rows:data})[0];
+         return [first.loans,first.booked,first.net];
+        }"""),[-6500,-3500,-10000])
+
+    def test_real_ocr_of_skewed_shadowed_photo(self):
+        self.unlock(new=True)
+        self.offline()
+        self.scan()
+        p=self.page
+        image=p.evaluate("""()=>{
+         const c=document.createElement('canvas');c.width=1250;c.height=760;
+         const ctx=c.getContext('2d');ctx.fillStyle='#444';ctx.fillRect(0,0,c.width,c.height);
+         ctx.translate(615,365);ctx.rotate(-.083);ctx.transform(1,.025,.07,1,0,0);
+         const shade=ctx.createLinearGradient(-480,0,480,0);
+         shade.addColorStop(0,'#a4a4a4');shade.addColorStop(.4,'#e1e1dc');shade.addColorStop(1,'#fafaf5');
+         ctx.fillStyle=shade;ctx.fillRect(-520,-260,1040,520);
+         ctx.fillStyle='#262626';ctx.font='45px sans-serif';ctx.filter='blur(0.65px)';
+         ['Werkstatt Lindenberg','Rechnung Nummer R-913991','Erledigte Reparaturarbeiten','Gesamtbetrag 420,15 EUR']
+          .forEach((line,i)=>ctx.fillText(line,-435,-100+i*100));
+         return c.toDataURL('image/jpeg',.65).split(',')[1];
+        }""")
+        p.locator('#docFile').set_input_files({'name':'schatten.jpg','mimeType':'image/jpeg','buffer':base64.b64decode(image)})
+        p.locator('#ocr').click()
+        expect(p.locator('#ocrResult')).to_contain_text('Text erkannt',timeout=90000)
+        self.assertIn('Lindenberg',p.locator('#docText').input_value())
+        self.assertEqual(p.locator('#ivAmount').input_value(),'420.15')
+
+    def test_real_ocr_of_sideways_synthetic_receipt(self):
+        self.unlock(new=True)
+        self.offline()
+        self.scan()
+        p=self.page
+        image=p.evaluate("""()=>{
+         const c=document.createElement('canvas');c.width=540;c.height=1000;
+         const ctx=c.getContext('2d');ctx.fillStyle='#eee';ctx.fillRect(0,0,c.width,c.height);
+         ctx.translate(540,0);ctx.rotate(Math.PI/2);
+         ctx.fillStyle='#111';ctx.font='43px sans-serif';
+         ['Muster Laden am Hafen','Kassenbon vom 12.02.2025','Girocard 17,21 EUR','Gesamtbetrag 17,21 EUR']
+          .forEach((line,i)=>ctx.fillText(line,75,105+i*95));
+         return c.toDataURL('image/png').split(',')[1];
+        }""")
+        p.locator('#docFile').set_input_files({'name':'seitenlage.png','mimeType':'image/png','buffer':base64.b64decode(image)})
+        p.locator('#ocr').click()
+        expect(p.locator('#ocrResult')).to_contain_text('Text erkannt',timeout=90000)
+        self.assertIn('Kassenbon',p.locator('#docText').input_value())
+        self.assertEqual(p.locator('#ivAmount').input_value(),'17.21')
+
+    def test_missing_attachment_key_prevents_unlock(self):
+        self.unlock(new=True)
+        self.add_payment_document('Datei für Löschprobe','30')
+        p=self.page
+        p.evaluate("""async ()=>{
+          const tx=db.transaction('parts','readwrite');tx.objectStore('parts').delete('file:'+docs[0].id);
+          await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no});
+        }""")
+        p.reload()
+        expect(p.locator('#gateText')).to_contain_text('Datenspeicher nicht verfügbar')
+        expect(p.locator('#unlockForm')).to_be_hidden()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

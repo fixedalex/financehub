@@ -48,7 +48,7 @@ globalThis.FinanceHubCore = (() => {
   let balance = principal, interestTotal = 0;
   for (let month = 1; month <= months && balance > 0; month++) {
    const interest = Number((BigInt(balance) * BigInt(annualBps) + 60000n) / 120000n);
-   const due = balance + interest;
+   const due = checkCents(balance + interest,'Offener Kreditbetrag');
    const regular = Math.min(due, payment);
    const extra = Math.min(due - regular, additional.get(month) || 0);
    balance = checkCents(due - regular - extra, 'Restschuld');
@@ -96,17 +96,30 @@ globalThis.FinanceHubCore = (() => {
    });
   }
   const openContractMonths = new Set(),ledger=FinanceHubLedger.index(docs,rows);
+  const knownLoans=new Set(credits.map(loan=>loan.id)),loanCoverage=new Map();
   for (const d of docs) {
-   const i = d.invoice;
-   if (d.contractId && FinanceHubLedger.payableKind(d) && ['open','paid'].includes(i?.status) && isoDate(i.due)) {
-    openContractMonths.add(d.contractId + '/' + i.due.slice(0, 7));
+   const i=d.invoice,pending=FinanceHubLedger.pendingPayments(d,ledger,start);
+   if(d.contractId&&FinanceHubLedger.payableKind(d)&&['open','paid'].includes(i?.status)){
+    const dates=i.installments?.length?i.installments.map(item=>item.date):[i.due];
+    for(const date of dates)if(isoDate(date))openContractMonths.add(d.contractId+'/'+date.slice(0,7));
    }
-   for(const item of FinanceHubLedger.pendingPayments(d,ledger,start))record(item.date,'invoices',item.cents);
+   for(const item of pending)record(item.date,'invoices',item.cents);
+   if(pending.length&&FinanceHubLedger.payableKind(d)){
+    // An actual booking explicitly linked to both objects identifies the same obligation.
+    const scheduleKeys=new Set((ledger.byDoc.get(d.id)||[]).filter(row=>
+     row.type==='out'&&knownLoans.has(row.loanId)&&isoDate(row.loanDate)).map(row=>row.loanId+'/'+row.loanDate));
+    if(scheduleKeys.size===1){
+     const key=scheduleKeys.values().next().value;
+     const outstanding=pending.reduce((sum,item)=>checkCents(sum-item.cents,'Belegsaldo'),0);
+     loanCoverage.set(key,checkCents((loanCoverage.get(key)||0)+outstanding,'Planabdeckung'));
+    }
+   }
   }
   for(const loan of credits){
    if(loan.inactive)continue;
    for(const item of FinanceHubLedger.loanRemainders(loan,scheduleLoan(loan).rows,rows)){
-    if(item.remaining&&item.date>=start)record(item.date,'loans',-item.remaining);
+    const remaining=Math.max(0,item.remaining-(loanCoverage.get(loan.id+'/'+item.date)||0));
+    if(remaining&&item.date>=start)record(item.date,'loans',-remaining);
    }
   }
   const ruleIds = new Set(rules.map(r => r.id));
