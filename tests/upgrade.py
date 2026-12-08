@@ -481,6 +481,30 @@ class UpgradeTests(unittest.TestCase):
         }""",base64.b64encode(ATTACHMENT).decode())
         self.assertEqual(result,[True,True,base64.b64encode(ATTACHMENT).decode()])
 
+    def test_same_revision_backup_keeps_intact_ciphertext_and_repairs_corruption(self):
+        page=self.page()
+        self.unlock(page,new=True)
+        result=page.evaluate("""async ([content,password])=>{
+         const original={...state(),docs:['keep','repair'].map(id=>({id,name:id,content}))};
+         await persist(original);apply(original);
+         const envelope=await readVault({full:true});
+         const backup=backupBlob(envelope);
+         const tx=db.transaction('parts','readwrite');
+         tx.objectStore('parts').put({...envelope.parts['file:repair'],cipher:'unusable'},'file:repair');
+         await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no});
+         const written=[],put=IDBObjectStore.prototype.put;
+         IDBObjectStore.prototype.put=function(value,name){
+          if(this.name==='parts'&&name.startsWith('file:'))written.push(name);
+          return put.call(this,value,name);
+         };
+         try{
+          const restored=await restoreVault(backup,password,()=>true);
+          apply(restored);
+          return [written,await readAttachment('keep'),await readAttachment('repair')];
+         }finally{IDBObjectStore.prototype.put=put}
+        }""",[base64.b64encode(ATTACHMENT).decode(),PASSWORD])
+        self.assertEqual(result,[['file:repair'],base64.b64encode(ATTACHMENT).decode(),base64.b64encode(ATTACHMENT).decode()])
+
     def test_large_corrupt_backup_does_not_replace_current_snapshot(self):
         page=self.page()
         self.unlock(page,new=True)

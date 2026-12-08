@@ -96,6 +96,7 @@ def measure(browser, root, count, orders, reload_runs):
         result['reload_unlock_ms'] = loads
         assert page.evaluate('[docs.length,data.length]') == [count, orders]
         cdp = ctx.new_cdp_session(page)
+        cdp.send('HeapProfiler.collectGarbage')
         result['heap_after_unlock_bytes'] = int(cdp.send('Runtime.getHeapUsage')['usedSize'])
         print(f'{root.name}: Suche, Anhang, Sicherung und Rücksicherung', file=sys.stderr, flush=True)
         result.update(page.evaluate("""async ({count,reference})=>{
@@ -117,16 +118,28 @@ def measure(browser, root, count, orders, reload_runs):
           blob=new Blob(chunks,{type:'application/json'});
          }else{
           const envelope=typeof readAttachment==='function'?await readVault({full:true,expected:storedHeader}):vaultEnvelope;
+          await openVault(envelope,secret,{onAttachment:()=>{}});
           blob=backupBlob(envelope);
          }
          const backup=performance.now();
          const input=JSON.parse(await blob.text());
-         const restored=await openVault(input,await derive('Testpasswort123',un64(input.salt))),verified=performance.now();
-         if(restored.docs.length!==count||restored.docs.at(-1).content.slice(0,128)!==reference)
-          throw Error('Sicherung stimmt nicht');
-         await persist(restored);
+         const verifiedState=await openVault(input,await derive('Testpasswort123',un64(input.salt)),{onAttachment:()=>{}});
+         if(verifiedState.docs.length!==count)throw Error('Sicherung stimmt nicht');
+         const verified=performance.now();
+         let restore;
+         const before=storedHeader.revision;
+         try{
+          const restored=await restoreVault(blob,'Testpasswort123',()=>true);
+          restore={restore_ms:performance.now()-verified};
+          apply(restored);
+         }catch(error){
+          if(error.name!=='QuotaExceededError'||storedHeader.revision!==before)throw error;
+          restore={restore_error:error.name,restore_failed_after_ms:performance.now()-verified};
+         }
+         const restoredFile=await readAttachment(id);
+         if(docs.length!==count||restoredFile.slice(0,128)!==reference)throw Error('Archiv nach Rücksicherung beschädigt');
          return {open_attachment_ms:opened-t,search_ms:searched-opened,save_booking_ms:written-searched,
-          build_backup_ms:backup-written,verify_backup_ms:verified-backup,restore_write_ms:performance.now()-verified,
+          build_backup_ms:backup-written,verify_backup_ms:verified-backup,...restore,
           backup_bytes:blob.size,origin_usage_bytes:(await navigator.storage.estimate()).usage};
         }""", {'count': count, 'reference': reference}))
         return result

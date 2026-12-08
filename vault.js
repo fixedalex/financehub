@@ -160,7 +160,7 @@ async function restoreVault(file,password,confirmReplace){
   if(lockPending||!confirmReplace(state))return null;
   const restored={...state,...reconcile(state.data,state.docs)};
   const next=await seal(validateVault(restored,true),secret,salt,{version:VAULT_VERSION,salt:targetSalt,parts});
-  await writeVault(next);
+  await writeVault(next,vaultEnvelope,sameKey);
   vaultEnvelope=metadataOnly(next);
   return restored;
  }finally{finishWrite()}
@@ -364,7 +364,7 @@ function readStoredPart(name,expected){
   tx.onabort=()=>reject(tx.error);
  });
 }
-function writeVault(next,previous=null){
+function writeVault(next,previous=null,compareRetained=false){
  const {parts,version,integrity,salt}=next;
  const nextHeader={storage:3,version,integrity,salt,names:Object.keys(parts),revision:crypto.randomUUID()};
  return new Promise((resolve,reject)=>{
@@ -381,9 +381,13 @@ function writeVault(next,previous=null){
    for(const name of old?.storage===3?old.names:[]){
     if(!Object.hasOwn(parts,name))store.delete(name);
    }
+   const comparable=[];
    for(const [name,value] of Object.entries(parts)){
-    if(typeof value.cipher==='string')store.put(value,name);
-    else if(previous?.parts?.[name]!==value){
+    if(typeof value.cipher==='string'){
+     if(compareRetained&&name.startsWith('file:')&&value.iv===previous?.parts?.[name]?.iv)
+      comparable.push([name,value]);
+     else store.put(value,name);
+    }else if(previous?.parts?.[name]!==value){
      conflict=Error('Dokumentanhang fehlt');
      tx.abort();
      return;
@@ -400,6 +404,18 @@ function writeVault(next,previous=null){
      }
     };
    }
+   // Reuse only byte-identical ciphertext. Comparing the IV alone would retain a damaged local copy.
+   function compareAttachment(index){
+    const entry=comparable[index];
+    if(!entry)return;
+    const [name,expected]=entry;
+    const current=store.get(name);
+    current.onsuccess=()=>{
+     if(current.result?.iv!==expected.iv||current.result?.cipher!==expected.cipher)store.put(expected,name);
+     compareAttachment(index+1);
+    };
+   }
+   compareAttachment(0);
    vault.put(nextHeader,'main');
   };
   tx.oncomplete=()=>{storedHeader=nextHeader;resolve()};
