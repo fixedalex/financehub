@@ -78,9 +78,41 @@ function explicitCredit(lines){
  }
  return [...new Set(found)];
 }
+function labeledEvidence(lines,labels){
+ const label=new RegExp('^\\s*(?:'+labels+')\\s*[:=]?\\s*(?:EUR\\s*)?([0-9]+(?:[. \\u202f][0-9]{3})*[,.][0-9]{2})(?:\\s*(?:EUR|€))?\\s*$','iu');
+ const observed=new Set();
+ for(const line of lines){
+  const match=line.match(label);
+  if(!match)continue;
+  const n=Number(match[1].slice(0,-3).replace(/\D/g,''))*100+Number(match[1].slice(-2));
+  if(Number.isSafeInteger(n))observed.add(n);
+ }
+ return observed.size===1?{value:observed.values().next().value}:{conflict:observed.size>1};
+}
+function enrichEvidence(z,lines){
+ const ref=contractReference(lines.join('\n'));
+ if(ref)z.meta.contractRef=ref;
+ const evidence=z.meta.observedAmounts={};
+ const warnings=z.meta.warnings;
+ const rules=z.meta.kind==='Steuerbescheid'
+  ?[['assessedTax','Festgesetzte (?:Einkommensteuer|Steuer)'],['taxRefund','Steuererstattung|Erstattungsbetrag'],['taxDue','Nachzahlung|Nachzahlungsbetrag']]
+  :/versicherung|police/i.test(lines.join(' '))?[['benefit','Versicherungsleistung|Auszahlungsbetrag|Leistungsbetrag']]:[];
+ for(const [key,labels] of rules){
+  const match=labeledEvidence(lines,labels);
+  if(match.value!==undefined){
+   evidence[key]=match.value;
+   if(key==='benefit'&&z.meta.kind==='Vertrag / Vertragsänderung')z.meta.benefit=match.value;
+  }
+  if(match.conflict){
+   if(key==='benefit')delete z.meta.benefit;
+   warnings.push('Widersprüchliche Angaben zur Position '+labels.split('|')[0]+'.');
+  }
+ }
+}
 function interpretDoc(input){
  const t=normalizeOCRText(input);
  let z=interpretV22(t), lines=t.normalize('NFKC').split(/\r?\n/), f=lines.join(' '), w=z.meta.warnings||[];z.meta.warnings=w;
+ enrichEvidence(z,lines);
  if(z.meta.kind==='Allgemeines Schreiben' && z.meta.event){z.meta.kind=/in Bearbeitung/.test(z.meta.event)?'Kündigungseingang':'Kündigung / Vertragsende';z.amount=0;z.nonExpense=true;return z;}
  const credit=/\b(?:gutschrift|gutschriftbetrag|gutschriftsbetrag|rückerstattung|erstattungsbetrag|rückerstattungsbetrag|credit note|refund amount)\b/i.test(f);
  if(credit&&textQuality(t)&&['Gutschrift / Erstattung','Allgemeines Schreiben','Rechnung'].includes(z.meta.kind)){
@@ -111,7 +143,7 @@ function interpretDoc(input){
 }
 
 const OCR_FIELDS={vendor:'Aussteller',number:'Referenz',date:'Datum',due:'Fälligkeit',amount:'Brutto',net:'Netto',tax:'Steuer'};
-function mergeOCRFields(base,alternatives){
+function mergeOCRFields(base,alternatives,{conflictsOnly=false}={}){
  const result=structuredClone(base),evidence={},warnings=result.meta.warnings||(result.meta.warnings=[]);
  const compatible=alternatives.filter(a=>a.meta.kind===base.meta.kind);
  for(const [field,label] of Object.entries(OCR_FIELDS)){
@@ -132,7 +164,7 @@ function mergeOCRFields(base,alternatives){
    warnings.push(label+' widersprüchlich erkannt. Bitte im Original prüfen.');
   }else if(groups.size===1){
    const only=groups.values().next().value;
-   if(only.count>=2){evidence[field]='Übereinstimmend';result[field]=only.value}
+   if(!conflictsOnly&&only.count>=2){evidence[field]='Übereinstimmend';result[field]=only.value}
    else evidence[field]=present(baseValue)?'Einzelbeleg':'Nicht übernommen';
   }
  }

@@ -105,7 +105,7 @@ class UpgradeTests(unittest.TestCase):
     def wait_worker(self,page):
         page.wait_for_function('!!navigator.serviceWorker.controller',timeout=45000)
 
-    def wait_release(self,page,version='financehub-v300'):
+    def wait_release(self,page,version='financehub-v310rc1'):
         page.wait_for_function("""async(version)=>{
          const controller=navigator.serviceWorker.controller;
          if(!controller)return false;
@@ -174,7 +174,7 @@ class UpgradeTests(unittest.TestCase):
         self.install_update(old,ROOT)
         old.close()
         upgraded=self.page()
-        expect(upgraded.locator('header small')).to_have_text('PERSONAL FINANCE · V3.0.0')
+        expect(upgraded.locator('header small')).to_have_text('PERSONAL FINANCE · V3.1.0 RC1')
         self.wait_release(upgraded)
         self.assertEqual(self.manifest_identity(upgraded),identity)
         self.unlock(upgraded)
@@ -190,7 +190,7 @@ class UpgradeTests(unittest.TestCase):
         }""")
         self.set_offline(True)
         upgraded.reload()
-        expect(upgraded.locator('header small')).to_have_text('PERSONAL FINANCE · V3.0.0')
+        expect(upgraded.locator('header small')).to_have_text('PERSONAL FINANCE · V3.1.0 RC1')
         self.unlock(upgraded)
         self.assertEqual(upgraded.evaluate('data.length'),2)
         # Observe the change from the V3 controller before enabling the V2 deployment.
@@ -262,7 +262,7 @@ class UpgradeTests(unittest.TestCase):
          });
         }""")
         self.assertEqual(page.evaluate('data[0].id'),'legacy-booking')
-        self.assertTrue(page.evaluate("caches.keys().then(keys=>keys.includes('financehub-v230')&&!keys.includes('financehub-v300'))"))
+        self.assertTrue(page.evaluate("caches.keys().then(keys=>keys.includes('financehub-v230')&&!keys.includes('financehub-v310rc1'))"))
         self.set_offline(True)
         page.reload()
         expect(page.locator('header small')).to_contain_text('V2.3.0')
@@ -271,7 +271,7 @@ class UpgradeTests(unittest.TestCase):
         self.install_update(page,ROOT)
         page.close()
         page=self.page()
-        expect(page.locator('header small')).to_contain_text('V3.0.0')
+        expect(page.locator('header small')).to_contain_text('V3.1.0 RC1')
         self.unlock(page)
         self.assertEqual(page.evaluate('data[0].cents'),2719)
 
@@ -281,11 +281,11 @@ class UpgradeTests(unittest.TestCase):
         self.server.current_root=ROOT
         self.server.missing='vault.js'
         page.reload()
-        expect(page.locator('header small')).to_contain_text('V3.0.0')
+        expect(page.locator('header small')).to_contain_text('V3.1.0 RC1')
         expect(page.locator('#gateText')).to_contain_text('Update noch nicht vollständig')
         expect(page.locator('#unlockForm')).to_be_hidden()
         self.assertFalse(page.evaluate("""async()=>
-         (await indexedDB.databases()).some(db=>db.name==='financehub-secure-v3')"""))
+         (await indexedDB.databases()).some(db=>db.name==='financehub-secure-v31')"""))
         self.set_offline(True)
         page.reload()
         expect(page.locator('#gateText')).to_contain_text('Update noch nicht vollständig')
@@ -302,12 +302,12 @@ class UpgradeTests(unittest.TestCase):
         self.wait_worker(page)
         future=Path(self.temp.name)/'future'
         future.mkdir(exist_ok=True)
-        for name in ('index.html','manifest.json','icon-192.png','icon-512.png','core.js','ledger.js','documents.js','planning.js','updates.js','vault.js'):
+        for name in ('index.html','manifest.json','icon-192.png','icon-512.png','core.js','ledger.js','documents.js','planning.js','updates.js','vault.js','property.js','portfolio.js','scenarios.js','v31-ui.js','document-links.js'):
             shutil.copyfile(ROOT/name,future/name)
         content=(future/'index.html').read_text().replace('<title>FinanceHub</title>','<title>FinanceHub Updateprobe</title>')
         (future/'index.html').write_text(content)
         shutil.copytree(ROOT/'vendor',future/'vendor',dirs_exist_ok=True)
-        (future/'sw.js').write_text((ROOT/'sw.js').read_text().replace("CACHE='financehub-v300'","CACHE='financehub-v301-test'"))
+        (future/'sw.js').write_text((ROOT/'sw.js').read_text().replace("CACHE='financehub-v310rc1'","CACHE='financehub-v301-test'"))
         self.server.current_root=future
         # The actual online listener performs an update check, keeping the open app intact until activation.
         page.evaluate("window.dispatchEvent(new Event('online'))")

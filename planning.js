@@ -134,6 +134,24 @@ function initPlanning() {
  for(const id of ['planMonths','planOpening'])$(id).onchange=renderPlanning;
  $('objectYear').onchange=()=>{renderPlanning();renderManaged()};
  $('creditView').onchange=renderCredit;
+ $('creditCancel').onclick=()=>{
+  delete $('creditForm').dataset.edit;
+  $('creditForm').reset();
+  $('creditCancel').hidden=true;
+ };
+ $('creditEdit').onclick=()=>{
+  const existing=credits.find(c=>c.id===$('creditView').value);
+  if(!existing)return;
+  $('creditForm').dataset.edit=existing.id;
+  const fields={Name:existing.name,Property:existing.property,Start:existing.start,Principal:existing.principal/100,
+   Payment:existing.payment===undefined?'':existing.payment/100,Rate:existing.annualBps/100,
+   Term:existing.term||'',FixedUntil:existing.fixedUntil||'',
+   Extra:(existing.extras||[]).map(x=>x.month+';'+x.cents/100).join('\n'),
+   Changes:(existing.rateChanges||[]).map(x=>[x.month,x.bps/100,x.term||'',x.payment?x.payment/100:''].join(';')).join('\n')};
+  for(const [suffix,entry] of Object.entries(fields))$('credit'+suffix).value=entry??'';
+  $('creditCancel').hidden=false;
+  $('creditName').focus();
+ };
  $('bookProperty').onchange=()=>fillUnits($('bookProperty').value);
  $('bookLoan').onchange=()=>fillLoanDates();
  $('propertyCancel').onclick=()=>{delete $('propertyForm').dataset.edit;$('propertyForm').reset()};
@@ -146,7 +164,7 @@ function initPlanning() {
    if(!name)throw Error('Bitte einen Namen angeben.');
    const names=[...new Set($('propertyUnits').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
    const units=names.map(name=>previous?.units?.find(u=>u.name===name)||{name,id:crypto.randomUUID()});
-   if(previous?.units?.some(u=>!units.some(newUnit=>newUnit.id===u.id)&&data.some(b=>b.unitId===u.id))) {
+   if(previous?.units?.some(u=>!units.some(newUnit=>newUnit.id===u.id)&&(data.some(b=>b.unitId===u.id)||finance31.rentals.some(r=>r.leases.some(l=>l.unitId===u.id))))) {
     throw Error('Wohneinheiten mit Buchungen können hier nicht entfernt oder umbenannt werden.');
    }
    const date=$('propertyDate').value,valuation=$('propertyValue').value?planMoney('propertyValue'):null;
@@ -170,13 +188,30 @@ function initPlanning() {
    }):[];
    const name=$('creditName').value.trim();
    if(!name)throw Error('Bitte einen Kreditnamen angeben.');
-   const item={id:crypto.randomUUID(),name,property:$('creditProperty').value,start:$('creditStart').value,
-    principal:planMoney('creditPrincipal'),payment:planMoney('creditPayment'),
-    annualBps:Math.round(Number($('creditRate').value)*100),extras:additional};
-   FinanceHubCore.scheduleLoan(item);
-   const next=[...credits,item];
+   const id=event.target.dataset.edit||crypto.randomUUID();
+   const prior=credits.find(c=>c.id===id);
+   const term=$('creditTerm').value?Number($('creditTerm').value):undefined;
+   const rateChanges=$('creditChanges').value.trim().split(/\r?\n/).filter(Boolean).map(line=>{
+    const values=line.split(';').map(x=>x.trim());
+    if(values.length<2||values.length>4||!/^\d+$/.test(values[0]))throw Error('Zinswechsel bitte als Monat;Prozent;Restlaufzeit eingeben.');
+    return {month:Number(values[0]),bps:FinanceHubLedger.parseEuros(values[1]),
+     term:values[2]?Number(values[2]):undefined,payment:values[3]?FinanceHubLedger.parseEuros(values[3]):undefined};
+   });
+   const item={...prior,id,name,property:$('creditProperty').value,start:$('creditStart').value,
+    principal:planMoney('creditPrincipal'),payment:$('creditPayment').value?planMoney('creditPayment'):undefined,
+    annualBps:FinanceHubLedger.parseEuros($('creditRate').value),extras:additional,term,rateChanges,
+    fixedUntil:$('creditFixedUntil').value};
+   if(term!==undefined)item.payment=FinanceHubCore.annuityPayment(item.principal,item.annualBps,term);
+   const schedule=FinanceHubCore.scheduleLoan(item);
+   if(prior){
+    const matched=data.filter(row=>row.loanId===id);
+    const amounts=FinanceHubLedger.loanRemainders(item,schedule.rows,matched);
+    if(matched.some(row=>!amounts.some(x=>x.date===row.loanDate)||item.property&&row.property!==item.property)||
+       amounts.some(row=>row.booked>row.planned))throw Error('Der neue Plan widerspricht bereits zugeordneten Buchungen.');
+   }
+   const next=prior?credits.map(c=>c.id===id?item:c):[...credits,item];
    await persist({...state(),credits:next});credits=next;
-   event.target.reset();renderPlanning();$('creditView').value=item.id;renderCredit();
+   $('creditCancel').click();renderPlanning();$('creditView').value=item.id;renderCredit();
   }catch(error){alert(error.message)}
  };
 }

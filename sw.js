@@ -1,4 +1,4 @@
-const CACHE='financehub-v300';
+const CACHE='financehub-v310rc1';
 const root=new URL('./',self.location.href);
 const vendorAssets=[
   "./vendor/ocr/deu.traineddata.gz",
@@ -192,7 +192,7 @@ const vendorAssets=[
   "./vendor/pdf/standard_fonts/LiberationSans-Italic.ttf",
   "./vendor/pdf/standard_fonts/LiberationSans-Regular.ttf"
 ];
-const assets=['./','./index.html','./core.js','./ledger.js','./documents.js','./planning.js','./vault.js','./updates.js','./manifest.json','./icon-192.png?v=02logo','./icon-512.png?v=02logo'];
+const assets=['./','./index.html','./core.js','./ledger.js','./documents.js','./planning.js','./vault.js','./updates.js','./property.js','./portfolio.js','./scenarios.js','./v31-ui.js','./document-links.js','./manifest.json','./icon-192.png?v=02logo','./icon-512.png?v=02logo'];
 const releaseURLs=new Set([...assets,...vendorAssets].map(path=>new URL(path,root).href));
 const launchURL=new URL('./',root);
 const indexURL=new URL('./index.html',root);
@@ -201,7 +201,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  try{
   await cache.addAll([...releaseURLs].map(url=>new Request(url,{cache:'reload'})));
   const shell=await cache.match(indexURL.href);
-  if(!shell||!(await shell.text()).includes('PERSONAL FINANCE · V3.0.0</small>')){
+  if(!shell||!(await shell.text()).includes('PERSONAL FINANCE · V3.1.0 RC1</small>')){
    throw Error('FinanceHub-Update unvollständig');
   }
  }catch(error){await caches.delete(CACHE);throw error}

@@ -30,33 +30,63 @@ globalThis.FinanceHubCore = (() => {
   return value;
  }
 
- function scheduleLoan({principal, annualBps, payment, start, extras = [], months = 600}) {
-  checkCents(principal, 'Restschuld');
-  checkCents(payment, 'Rate');
-  if (principal <= 0 || payment <= 0 || principal > 1e12 || !Number.isInteger(annualBps) ||
-      annualBps < 0 || annualBps > 10000 || !isoDate(start) || !Number.isInteger(months) || months < 1 || months > 600) {
-   throw new RangeError('Ungültige Kreditparameter');
-  }
-  const additional = new Map();
-  for (const {month, cents} of extras) {
-   if (!Number.isInteger(month) || month < 1 || month > months || !Number.isSafeInteger(cents) || cents <= 0) {
+ function annuityPayment(principal, annualBps, term) {
+  checkCents(principal,'Restschuld');
+  if(principal<=0||principal>1e12||!Number.isInteger(annualBps)||annualBps<0||annualBps>10000||
+     !Number.isInteger(term)||term<1||term>600)throw new RangeError('Ungültige Annuitätsparameter');
+  const rate=annualBps/120000;
+  const payment=rate===0?principal/term:principal*rate/-Math.expm1(-term*Math.log1p(rate));
+  return Math.max(1,checkCents(Math.round(payment),'Annuität'));
+ }
+
+ function scheduleLoan({principal,annualBps,payment,start,extras=[],months=600,term,rateChanges=[],fixedUntil}) {
+  checkCents(principal,'Restschuld');
+  if(principal<=0||principal>1e12||!Number.isInteger(annualBps)||annualBps<0||annualBps>10000||
+     !isoDate(start)||!Number.isInteger(months)||months<1||months>600||
+     fixedUntil&&(!isoDate(fixedUntil)||fixedUntil<start)||
+     term!==undefined&&(!Number.isInteger(term)||term<1||term>months))throw new RangeError('Ungültige Kreditparameter');
+  let regularPayment=term===undefined?checkCents(payment,'Rate'):annuityPayment(principal,annualBps,term);
+  if(regularPayment<=0)throw new RangeError('Ungültige Rate');
+  const additional=new Map(),conditions=new Map();
+  for(const {month,cents} of extras){
+   if(!Number.isInteger(month)||month<1||month>months||!Number.isSafeInteger(cents)||cents<=0)
     throw new RangeError('Ungültige Sondertilgung');
+   additional.set(month,checkCents((additional.get(month)||0)+cents,'Sondertilgung'));
+  }
+  for(const change of rateChanges){
+   const {month,bps,term:nextTerm,payment:nextPayment}=change;
+   if(!Number.isInteger(month)||month<2||month>months||conditions.has(month)||
+      !Number.isInteger(bps)||bps<0||bps>10000||
+      nextTerm!==undefined&&(!Number.isInteger(nextTerm)||nextTerm<1||month+nextTerm-1>months)||
+      nextPayment!==undefined&&(!Number.isSafeInteger(nextPayment)||nextPayment<=0||nextTerm!==undefined))
+    throw new RangeError('Ungültige Zinsänderung oder Anschlussfinanzierung');
+   if(fixedUntil&&addMonths(start,month-1)<=fixedUntil)throw new RangeError('Zinswechsel liegt in der Zinsbindung');
+   conditions.set(month,change);
+  }
+  const rows=[];
+  let balance=principal,interestTotal=0,rate=annualBps,finalMonth=term;
+  for(let month=1;month<=months&&balance>0;month++){
+   const change=conditions.get(month);
+   if(change){
+    rate=change.bps;
+    if(change.term!==undefined){
+     regularPayment=annuityPayment(balance,rate,change.term);
+     finalMonth=month+change.term-1;
+    }else if(change.payment!==undefined){
+     regularPayment=change.payment;
+     finalMonth=undefined;
+    }
    }
-   additional.set(month, checkCents((additional.get(month) || 0) + cents, 'Sondertilgung'));
+   const interest=Number((BigInt(balance)*BigInt(rate)+60000n)/120000n);
+   const due=checkCents(balance+interest,'Offener Kreditbetrag');
+   const regular=month===finalMonth?due:Math.min(due,regularPayment);
+   const extra=Math.min(due-regular,additional.get(month)||0);
+   balance=checkCents(due-regular-extra,'Restschuld');
+   interestTotal=checkCents(interestTotal+interest,'Zinsen');
+   rows.push({month,date:addMonths(start,month-1),interest,regular,extra,
+    principalPaid:regular+extra-interest,balance,bps:rate});
   }
-  const rows = [];
-  let balance = principal, interestTotal = 0;
-  for (let month = 1; month <= months && balance > 0; month++) {
-   const interest = Number((BigInt(balance) * BigInt(annualBps) + 60000n) / 120000n);
-   const due = checkCents(balance + interest,'Offener Kreditbetrag');
-   const regular = Math.min(due, payment);
-   const extra = Math.min(due - regular, additional.get(month) || 0);
-   balance = checkCents(due - regular - extra, 'Restschuld');
-   interestTotal = checkCents(interestTotal + interest, 'Zinsen');
-   rows.push({month, date: addMonths(start, month - 1), interest, regular, extra,
-    principalPaid: regular + extra - interest, balance});
-  }
-  return {rows, interestTotal, balance};
+  return {rows,interestTotal,balance};
  }
 
  function monthDistance(from, to) {
@@ -69,7 +99,7 @@ globalThis.FinanceHubCore = (() => {
  }
 
  function forecast({start, months, opening, rules = [], contracts = [], docs = [], rows = [], credits = []}) {
-  if (!isoDate(start) || ![12, 24, 60].includes(months)) throw new RangeError('Ungültiger Prognosezeitraum');
+  if (!isoDate(start) || ![12, 24, 60, 120, 240, 360].includes(months)) throw new RangeError('Ungültiger Prognosezeitraum');
   let balance = checkCents(opening, 'Startsaldo');
   const first = start.slice(0, 7) + '-01';
   const periods = Array.from({length: months}, (_, index) => ({
@@ -154,5 +184,5 @@ globalThis.FinanceHubCore = (() => {
   }
   return {incoming, outgoing, net: incoming - outgoing, months: [...months].sort(([a],[b]) => a.localeCompare(b))};
  }
- return Object.freeze({isoDate, addMonths, scheduleLoan, forecast, summarizeObject});
+ return Object.freeze({isoDate, addMonths, annuityPayment, scheduleLoan, forecast, summarizeObject});
 })();

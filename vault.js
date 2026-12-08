@@ -58,6 +58,7 @@ function validateVault(v,allowDeferred=false){
  if(v.docs.some(d=>!d||typeof d.id!=='string'||(typeof d.content!=='string'&&!(allowDeferred&&d.content===undefined)))||
     new Set(v.docs.map(d=>d.id)).size!==v.docs.length)throw Error('Ungültige Dokumente');
  FinanceHubLedger.validatePaymentRecords(v.docs,v.data);
+ validateFinance31(v.finance31);
  return v;
 }
 function decodePart(envelope,key,name,part){
@@ -165,16 +166,61 @@ async function restoreVault(file,password,confirmReplace){
  }finally{finishWrite()}
 }
 
+async function* verifiedBackupChunks(){
+ if(!secret)throw Error('Tresor gesperrt');
+ const header=storedHeader,key=secret,vault=vaultEnvelope;
+ if(!header||!vault)throw Error('Kein Tresor verfügbar');
+ const names=Object.keys(vault.parts);
+ const metadata=names.filter(name=>!name.startsWith('file:'));
+ const attachments=names.filter(name=>name.startsWith('file:'));
+ const parts=await readStoredParts(metadata,header);
+ for(const name of attachments)parts[name]={iv:vault.parts[name].iv};
+ await openVault({...vault,parts},key,{deferAttachments:true});
+ yield JSON.stringify({version:vault.version,integrity:vault.integrity,salt:vault.salt}).slice(0,-1)+',"parts":{';
+ let separator='';
+ for(let i=0;i<names.length;i+=4){
+  if(lockPending||secret!==key||storedHeader!==header)throw Error('Sicherung abgebrochen');
+  const batch=names.slice(i,i+4);
+  const loaded=await readStoredParts(batch.filter(name=>name.startsWith('file:')),header);
+  for(const name of batch){
+   const part=loaded[name]||parts[name];
+   if(name.startsWith('file:')){
+    if(part?.iv!==parts[name].iv||typeof await decodePart(vault,key,name,part)!=='string')
+     throw Error('Dokumentanhang fehlt oder wurde verändert');
+   }
+   yield separator+JSON.stringify(name)+':'+JSON.stringify(part);
+   separator=',';
+  }
+ }
+ if(lockPending||secret!==key||storedHeader!==header)throw Error('Sicherung abgebrochen');
+ yield '}}';
+}
 async function exportVault(){
  if(!secret||busy)return;
  busy=true;
  try{
-  const header=storedHeader,key=secret,envelope=await readVault({full:true,expected:header});
-  await openVault(envelope,key,{onAttachment:()=>{}});
-  if(lockPending)return;
-  download(backupBlob(envelope),'financehub-tresor.json');
- }catch(error){alert('Sicherung fehlgeschlagen: '+error.message)}
+  const chunks=[];
+  for await(const piece of verifiedBackupChunks())chunks.push(piece);
+  if(!lockPending)download(new Blob(chunks,{type:'application/json'}),'financehub-tresor.json');
+ }catch(error){if(!lockPending)alert('Sicherung fehlgeschlagen: '+error.message)}
  finally{finishWrite()}
+}
+async function exportVaultToFile(){
+ if(!secret||busy||typeof window.showSaveFilePicker!=='function')return;
+ busy=true;
+ let writer;
+ try{
+  const file=await window.showSaveFilePicker({suggestedName:'financehub-tresor.json',
+   types:[{description:'Verschlüsselte FinanceHub-Sicherung',accept:{'application/json':['.json']}}]});
+  writer=await file.createWritable();
+  for await(const piece of verifiedBackupChunks())await writer.write(piece);
+  await writer.close();
+  writer=null;
+  if(!lockPending)$('backupStreamStatus').textContent='Sicherung vollständig geschrieben und geprüft.';
+ }catch(error){
+  if(writer)try{await writer.abort()}catch{}
+  if(error.name!=='AbortError'&&!lockPending)$('backupStreamStatus').textContent='Sicherung fehlgeschlagen: '+error.message;
+ }finally{finishWrite()}
 }
 async function persist(v){
  if(!secret||busy)throw Error('Tresor gesperrt oder beschäftigt');
@@ -187,8 +233,8 @@ async function persist(v){
   legacyPending=false;
  }finally{finishWrite()}
 }
-const CURRENT_DB='financehub-secure-v3';
-const LEGACY_DB='financehub-secure-v04';
+const CURRENT_DB='financehub-secure-v31';
+const LEGACY_DATABASES=['financehub-secure-v3','financehub-secure-v04'];
 let legacyPending=false;
 function dbOpen(){
  return new Promise((resolve,reject)=>{
@@ -202,9 +248,9 @@ function dbOpen(){
   req.onblocked=()=>reject(Error('Andere FinanceHub-Fenster schließen'));
  });
 }
-async function legacyVault(){
+async function readLegacyDatabase(name){
  const legacy=await new Promise((resolve,reject)=>{
-  const req=indexedDB.open(LEGACY_DB);
+  const req=indexedDB.open(name);
   let missing=false;
   req.onupgradeneeded=()=>{missing=true;req.transaction.abort()};
   req.onsuccess=()=>resolve(req.result);
@@ -214,6 +260,13 @@ async function legacyVault(){
  if(!legacy)return null;
  try{return await readVault({full:true,database:legacy})}
  finally{legacy.close()}
+}
+async function legacyVault(){
+ for(const name of LEGACY_DATABASES){
+  const existing=await readLegacyDatabase(name);
+  if(existing)return existing;
+ }
+ return null;
 }
 async function initializeVault(){
  db=await dbOpen();
@@ -278,6 +331,23 @@ function readVault({full=false,expected,database=db}={}){
     if(!full)storedHeader=header;
     resolve(envelope);
    }catch(error){reject(error)}
+  };
+  tx.onabort=()=>reject(tx.error);
+ });
+}
+function readStoredParts(names,expected){
+ if(!names.length)return Promise.resolve(Object.create(null));
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['vault','parts']),request=tx.objectStore('vault').get('main');
+  const store=tx.objectStore('parts'),result=Object.create(null);
+  for(const name of names){
+   const part=store.get(name);
+   part.onsuccess=()=>{result[name]=part.result};
+  }
+  tx.oncomplete=()=>{
+   if(JSON.stringify(request.result)!==JSON.stringify(expected))
+    reject(Error('Tresor wurde in einem anderen Tab geändert. Seite neu laden.'));
+   else resolve(result);
   };
   tx.onabort=()=>reject(tx.error);
  });
