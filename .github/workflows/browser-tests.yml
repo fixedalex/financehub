@@ -18,3 +18,10 @@ jobs:
       - run: pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser.py
+      - name: Paket für lokale Nutzung erstellen
+        run: zip -q -r FinanceHub-V3.0-RC1.zip index.html sw.js manifest.json icon-192.png icon-512.png vendor README.md RELEASE-V3.0-RC1.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinanceHub-V3.0-RC1
+          path: FinanceHub-V3.0-RC1.zip
+          if-no-files-found: error
