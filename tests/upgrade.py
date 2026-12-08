@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 from browser import ROOT, PASSWORD, TestHandler, TestServer, text_pdf
 
 V230='fd0177f8dcf52037ab9fac3f36b13fea6712ae4b'
@@ -112,8 +112,18 @@ class UpgradeTests(unittest.TestCase):
         }""")
 
     def seed_old(self,page):
-        self.unlock(page,new=True)
         self.wait_worker(page)
+        # V2 reloads on its first controller change. Settle that initial launch before changing the server.
+        try:
+            page.reload()
+        except Error as error:
+            if 'net::ERR_ABORTED' not in str(error):
+                raise
+            page.wait_for_function("""()=>document.readyState==='complete'&&
+             performance.getEntriesByType('navigation')[0]?.type==='reload'""")
+        self.wait_worker(page)
+        expect(page.locator('header small')).to_contain_text('V2.3.0')
+        self.unlock(page,new=True)
         page.evaluate("""async content=>{
          const date=today();
          const booking={id:'legacy-booking',date,type:'out',cents:2719,description:'Synthetische Altbuchung',
@@ -249,6 +259,27 @@ class UpgradeTests(unittest.TestCase):
         expect(page.locator('header small')).to_contain_text('V3.0.0')
         self.unlock(page)
         self.assertEqual(page.evaluate('data[0].cents'),2719)
+
+    def test_legacy_worker_cached_partial_shell_does_not_open_or_migrate_vault(self):
+        page=self.page(old=True)
+        self.seed_old(page)
+        self.server.current_root=ROOT
+        self.server.missing='vault.js'
+        page.reload()
+        expect(page.locator('header small')).to_contain_text('V3.0.0')
+        expect(page.locator('#gateText')).to_contain_text('Update noch nicht vollständig')
+        expect(page.locator('#unlockForm')).to_be_hidden()
+        self.assertFalse(page.evaluate("""async()=>
+         (await indexedDB.databases()).some(db=>db.name==='financehub-secure-v3')"""))
+        self.ctx.set_offline(True)
+        page.reload()
+        expect(page.locator('#gateText')).to_contain_text('Update noch nicht vollständig')
+        expect(page.locator('#unlockForm')).to_be_hidden()
+        self.ctx.set_offline(False)
+        self.server.missing=''
+        page.reload()
+        self.unlock(page)
+        self.assertEqual(page.evaluate('data[0].id'),'legacy-booking')
 
     def test_update_button_activates_and_reloads_only_after_confirmation(self):
         page=self.page()
