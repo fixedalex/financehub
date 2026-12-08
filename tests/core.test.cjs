@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 require('../core.js');
+require('../ledger.js');
 const {isoDate, addMonths, scheduleLoan, forecast, summarizeObject} = globalThis.FinanceHubCore;
 
 for (const [label, value, expected] of [

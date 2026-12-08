@@ -184,7 +184,7 @@ class BrowserTests(unittest.TestCase):
         }""", PASSWORD)
         p.reload()
         self.unlock()
-        self.assertEqual(p.evaluate('[vaultEnvelope.version, docs[0].content]'), [3, 'U1lOVEg='])
+        self.assertEqual(p.evaluate('async ()=>[vaultEnvelope.version, await readAttachment(docs[0].id)]'), [3, 'U1lOVEg='])
         p.reload()
         self.unlock()
         self.assertEqual(p.evaluate('docs[0].name'), 'Synthetische Altdatei')
@@ -504,8 +504,8 @@ class BrowserTests(unittest.TestCase):
         p.locator('#settingsBtn').click()
         p.locator('#lock').click()
         expect(p.locator('#gate')).to_be_visible()
-        self.assertEqual(p.evaluate('[docs.length,pages.length,originalFile,generatedPDF,verifiedFiles.size]'),
-                         [0,0,None,None,0])
+        self.assertEqual(p.evaluate('[docs.length,pages.length,originalFile,generatedPDF,secret]'),
+                         [0,0,None,None,None])
         expect(p.locator('#docText')).to_have_value('')
 
     def test_search_combines_terms_and_paginates(self):

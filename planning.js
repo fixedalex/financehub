@@ -23,11 +23,11 @@ function renderPlanning() {
  try {
   const opening = $('planOpening').value ? planMoney('planOpening') : initial;
   const result = FinanceHubCore.forecast({start:now, months:Number($('planMonths').value),
-   opening, rules, contracts, docs, rows:data});
+   opening, rules, contracts, docs, rows:data, credits});
   $('planResult').textContent = 'Start ' + eur(opening) + ' · Prognosesaldo ' + eur(result.at(-1).balance);
   $('planRows').replaceChildren(...result.map(row => {
    const tr=document.createElement('tr');
-   for(const value of [row.month,row.booked,row.recurring,row.contracts,row.invoices,row.balance]){
+   for(const value of [row.month,row.booked,row.recurring,row.contracts,row.invoices,row.loans,row.balance]){
     const cell=document.createElement('td');cell.textContent=typeof value==='number'?eur(value):value;tr.append(cell);
    }
    return tr;
@@ -39,20 +39,30 @@ function renderPlanning() {
  const list = $('propertyList');
  list.replaceChildren();
  for(const property of properties){
-  const summary=FinanceHubCore.summarizeObject(data,property.id,'property',year);
+  const summary=FinanceHubLedger.propertyMetrics(data,property,year);
   const loans=credits.filter(c=>c.property===property.id);
   const valuations=[...(property.valuations||[])].sort((a,b)=>a.date.localeCompare(b.date));
-  const position=(summary.incoming-summary.outgoing)/(property.cost||Infinity);
   const container=document.createElement('section'),title=document.createElement('h3');
   title.textContent=property.name;container.append(title);
   nodeLine(container,'Einnahmen '+eur(summary.incoming)+' · Ausgaben '+eur(summary.outgoing)+' · Cashflow '+eur(summary.net));
-  if(property.cost)nodeLine(container,'Cashflow-Rendite auf Anschaffungskosten: '+new Intl.NumberFormat('de-DE',{style:'percent',maximumFractionDigits:2}).format(position));
+  nodeLine(container,'Miete '+eur(summary.rent)+' · Erstattungen '+eur(summary.refunds)+' · Schuldendienst '+eur(summary.debtService));
+  nodeLine(container,'Cashflow vor Schuldendienst '+eur(summary.beforeDebt)+' · danach '+eur(summary.equityCash));
+  if(summary.grossYield!==null){
+   const percent=new Intl.NumberFormat('de-DE',{style:'percent',maximumFractionDigits:2});
+   nodeLine(container,'Bruttomietrendite '+percent.format(summary.grossYield)+' · Cashflow-Rendite '+percent.format(summary.cashYield));
+  }
+  const labels={operating:'Betriebskosten',maintenance:'Instandhaltung',acquisition:'Anschaffung',debt:'Schuldendienst',other:'Sonstige Kosten'};
+  for(const [type,cents] of Object.entries(summary.costs))nodeLine(container,labels[type]+' · '+eur(cents));
   for(const unit of property.units||[]){
    const result=FinanceHubCore.summarizeObject(data.filter(row=>row.property===property.id),unit.id,'unitId',year);
    nodeLine(container,unit.name+' · Einnahmen '+eur(result.incoming)+' · Ausgaben '+eur(result.outgoing));
   }
   for(const value of valuations)nodeLine(container,'Bewertung '+deDate(value.date)+' · '+eur(value.cents));
-  if(loans.length)nodeLine(container,'Verknüpfte Kreditpläne: '+loans.map(c=>c.name).join(', '));
+  for(const loan of loans){
+   const schedule=FinanceHubCore.scheduleLoan(loan);
+   const balance=schedule.rows.filter(r=>r.date<=now).at(-1)?.balance ?? loan.principal;
+   nodeLine(container,loan.name+' · Rechnerische Restschuld '+eur(balance));
+  }
   const button=document.createElement('button');button.textContent='Immobilie bearbeiten';
   button.onclick=()=>{
    $('propertyForm').dataset.edit=property.id;
@@ -104,12 +114,28 @@ function suggestContract(reference) {
  return candidates.length===1?candidates[0].id:'';
 }
 
+function fillLoanDates(value=''){
+ const loan=credits.find(c=>c.id===$('bookLoan').value);
+ const select=$('bookLoanDate');
+ select.replaceChildren(new Option('Planrate wählen',''));
+ if(!loan)return;
+ const schedule=FinanceHubLedger.loanRemainders(loan,FinanceHubCore.scheduleLoan(loan).rows,data);
+ for(const r of schedule.filter(r=>r.remaining>0||r.date===value)){
+  select.add(new Option(deDate(r.date)+' · geplant '+eur(r.planned)+' · offen '+eur(r.remaining),r.date));
+ }
+ if(Array.from(select.options).some(option=>option.value===value))select.value=value;
+ if(loan.property&&$('bookProperty').value!==loan.property){
+  propertyOptions('bookProperty',loan.property);fillUnits(loan.property);
+ }
+}
+
 function initPlanning() {
  $('objectYear').value=today().slice(0,4);
  for(const id of ['planMonths','planOpening'])$(id).onchange=renderPlanning;
  $('objectYear').onchange=()=>{renderPlanning();renderManaged()};
  $('creditView').onchange=renderCredit;
  $('bookProperty').onchange=()=>fillUnits($('bookProperty').value);
+ $('bookLoan').onchange=()=>fillLoanDates();
  $('propertyCancel').onclick=()=>{delete $('propertyForm').dataset.edit;$('propertyForm').reset()};
  $('propertyForm').onsubmit=async event=>{
   event.preventDefault();

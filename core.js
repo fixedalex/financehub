@@ -68,12 +68,12 @@ globalThis.FinanceHubCore = (() => {
   return changes.sort((a, b) => a.date.localeCompare(b.date));
  }
 
- function forecast({start, months, opening, rules = [], contracts = [], docs = [], rows = []}) {
+ function forecast({start, months, opening, rules = [], contracts = [], docs = [], rows = [], credits = []}) {
   if (!isoDate(start) || ![12, 24, 60].includes(months)) throw new RangeError('Ungültiger Prognosezeitraum');
   let balance = checkCents(opening, 'Startsaldo');
   const first = start.slice(0, 7) + '-01';
   const periods = Array.from({length: months}, (_, index) => ({
-   month: addMonths(first, index).slice(0, 7), recurring: 0, contracts: 0, invoices: 0, booked: 0,
+   month: addMonths(first, index).slice(0, 7), recurring: 0, contracts: 0, invoices: 0, loans: 0, booked: 0,
   }));
   function record(date, field, cents) {
    if (!isoDate(date) || date < start || !Number.isSafeInteger(cents)) return;
@@ -95,15 +95,19 @@ globalThis.FinanceHubCore = (() => {
     if (!bookedIds.has(r.id + '-' + date)) record(date, 'recurring', r.type === 'in' ? r.cents : -r.cents);
    });
   }
-  const openContractMonths = new Set();
+  const openContractMonths = new Set(),ledger=FinanceHubLedger.index(docs,rows);
   for (const d of docs) {
    const i = d.invoice;
-   if (d.contractId && ['open','paid'].includes(i?.status) && isoDate(i.due)) {
+   if (d.contractId && FinanceHubLedger.payableKind(d) && ['open','paid'].includes(i?.status) && isoDate(i.due)) {
     openContractMonths.add(d.contractId + '/' + i.due.slice(0, 7));
    }
-   if (i?.status !== 'open' || !Number.isSafeInteger(i.amount) || i.amount <= 0) continue;
-   const due = isoDate(i.due) && i.due > start ? i.due : start;
-   record(due, 'invoices', -i.amount);
+   for(const item of FinanceHubLedger.pendingPayments(d,ledger,start))record(item.date,'invoices',item.cents);
+  }
+  for(const loan of credits){
+   if(loan.inactive)continue;
+   for(const item of FinanceHubLedger.loanRemainders(loan,scheduleLoan(loan).rows,rows)){
+    if(item.remaining&&item.date>=start)record(item.date,'loans',-item.remaining);
+   }
   }
   const ruleIds = new Set(rules.map(r => r.id));
   for (const c of contracts) {
@@ -116,7 +120,7 @@ globalThis.FinanceHubCore = (() => {
    });
   }
   return periods.map(period => {
-   const net = checkCents(period.recurring + period.contracts + period.invoices + period.booked, 'Monatssaldo');
+   const net = checkCents(period.recurring + period.contracts + period.invoices + period.loans + period.booked, 'Monatssaldo');
    balance = checkCents(balance + net, 'Prognosesaldo');
    return {...period, net, balance};
   });
