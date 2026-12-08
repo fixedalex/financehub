@@ -90,8 +90,24 @@ function labeledEvidence(lines,labels){
  return observed.size===1?{value:observed.values().next().value}:{conflict:observed.size>1};
 }
 function enrichEvidence(z,lines){
- const ref=contractReference(lines.join('\n'));
- if(ref)z.meta.contractRef=ref;
+ const labels=/^\s*(?:versicherungsschein[- ]nummer|versicherungsnummer|vertragsnummer|vertrags[- ]nr\.?|policennummer)\s*[:;]?\s*(.*)$/i;
+ const references=new Map(),plates=new Map();
+ for(const [index,line] of lines.entries()){
+  const label=line.match(labels);
+  if(label){
+   const value=(label[1].trim()||lines[index+1]?.trim()||'');
+   const compact=value.replace(/[ \/-]/g,'').toUpperCase();
+   if(/^[A-Z0-9][A-Z0-9 \/-]{3,34}[A-Z0-9]$/i.test(value)&&/\d/.test(compact)&&
+      compact.length>=5&&!/^\d{4}-\d{2}-\d{2}$/.test(value)&&!/^[A-Z]{2,3} \d+ [A-Z]{2,3}$/i.test(value))
+    references.set(compact,value);
+  }
+  const plate=line.match(/^\s*kennzeichen\s*:?\s*([A-ZÄÖÜ]{1,3}[- ]+[A-Z]{1,3}[- ]*\d{1,4}[EH]?)\s*$/i)?.[1];
+  if(plate)plates.set(plate.replace(/[- ]/g,'').toUpperCase(),plate);
+ }
+ if(references.size===1)z.meta.contractRef=references.values().next().value;
+ if(references.size>1)z.meta.warnings.push('Mehrere Vertragsreferenzen. Zuordnung im Original prüfen.');
+ if(plates.size===1)z.meta.plate=plates.values().next().value;
+ if(plates.size>1){delete z.meta.plate;z.meta.ambiguousPlate=true;z.meta.warnings.push('Mehrere Kennzeichen. Zuordnung im Original prüfen.');}
  const evidence=z.meta.observedAmounts={};
  const warnings=z.meta.warnings;
  const rules=z.meta.kind==='Steuerbescheid'
@@ -113,6 +129,12 @@ function interpretDoc(input){
  const t=normalizeOCRText(input);
  let z=interpretV22(t), lines=t.normalize('NFKC').split(/\r?\n/), f=lines.join(' '), w=z.meta.warnings||[];z.meta.warnings=w;
  enrichEvidence(z,lines);
+ if(['Allgemeines Schreiben','Rechnung','Gutschrift / Erstattung'].includes(z.meta.kind)&&
+    /versicherung|police/i.test(f)&&lines.some(line=>/^\s*(?:Leistungsabrechnung|Leistungsbescheid|Schadenabrechnung|Schadenzahlung)\b/i.test(line))&&
+    !/Beitragsrechnung|Rechnungsbetrag|Zahlungsaufforderung/i.test(f)){
+  z.meta.kind='Versicherungsleistung';z.amount=z.net=z.tax=0;z.due='';z.days=0;
+  z.nonExpense=true;z.isInvoice=false;z.receiptPaid=false;
+ }
  if(z.meta.kind==='Allgemeines Schreiben' && z.meta.event){z.meta.kind=/in Bearbeitung/.test(z.meta.event)?'Kündigungseingang':'Kündigung / Vertragsende';z.amount=0;z.nonExpense=true;return z;}
  const credit=/\b(?:gutschrift|gutschriftbetrag|gutschriftsbetrag|rückerstattung|erstattungsbetrag|rückerstattungsbetrag|credit note|refund amount)\b/i.test(f);
  if(credit&&textQuality(t)&&['Gutschrift / Erstattung','Allgemeines Schreiben','Rechnung'].includes(z.meta.kind)){
@@ -139,7 +161,7 @@ function interpretDoc(input){
  }
  let evidence=/fahrzeug|werkstatt|zahlungsziel|fällig|rechnungsnummer|mwst|umsatzsteuer/i.test(f);
  if(unique.length===1&&evidence&&unique[0]>0){let a=unique[0];if(!z.amount||z.amount===a){z.amount=a;z.meta.kind='Rechnung';z.isInvoice=true;z.nonExpense=false;if(!z.vendor){let v=lines.slice(0,12).find(l=>/^\s*(?:[\p{L}-]+\s+){0,4}(?:KFZ[- ]WERKSTATT|AUTOHAUS|WERKSTATT)\s*$/iu.test(l));if(v)z.vendor=v.trim();}let pairs=[];for(let l of lines){let m=l.match(/\b(\d{1,2})\s*%\s*(\d+[.,]\d{2})\b/);if(!m)continue;let tax=Math.round(Number(m[2].replace(',','.'))*100),net=a-tax;if(net>0&&tax>0&&[7,19].some(r=>Math.round(net*r/100)===tax)&&lines.some(x=>new RegExp('(?:^|\\D)'+net+'(?:\\D|$)|(?:^|\\D)'+Math.floor(net/100)+'[.,]'+String(net%100).padStart(2,'0')+'(?:\\D|$)').test(x))){pairs.push([net,tax]);}}let keys=[...new Set(pairs.map(x=>x.join(',')))];if(keys.length===1&&!z.net&&!z.tax){[z.net,z.tax]=keys[0].split(',').map(Number);w.push('Steuerwerte rechnerisch rekonstruiert – Original prüfen.');}if(!z.date)z.due='';w.push('Rechnungsdaten am Original prüfen.');}}
- if(z.meta.kind==='Rechnung'&&z.category==='Auto'){let km=f.match(/(?:km[- ]stand|kilometerstand)\s*[:]?\s*(\d{1,3}(?:[. ]\d{3})+|\d{4,7})/i);if(km)z.meta.mileage=km[1];let plate=f.match(/kennzeichen\s*:?\s*([A-ZÄÖÜ]{1,3}[- ]+[A-Z]{1,3}[- ]*\d{1,4}[EH]?)\b/i);if(plate)z.meta.plate=plate[1];if(km||plate)w.push('Fahrzeugdaten erkannt – Original prüfen.');}return z;
+ if(z.meta.kind==='Rechnung'&&z.category==='Auto'){let km=f.match(/(?:km[- ]stand|kilometerstand)\s*[:]?\s*(\d{1,3}(?:[. ]\d{3})+|\d{4,7})/i);if(km)z.meta.mileage=km[1];let plate=f.match(/kennzeichen\s*:?\s*([A-ZÄÖÜ]{1,3}[- ]+[A-Z]{1,3}[- ]*\d{1,4}[EH]?)\b/i);if(plate&&!z.meta.ambiguousPlate)z.meta.plate=plate[1];if(km||plate)w.push('Fahrzeugdaten erkannt – Original prüfen.');}return z;
 }
 
 const OCR_FIELDS={vendor:'Aussteller',number:'Referenz',date:'Datum',due:'Fälligkeit',amount:'Brutto',net:'Netto',tax:'Steuer'};

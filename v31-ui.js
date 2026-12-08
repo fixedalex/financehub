@@ -17,8 +17,9 @@ function validateFinance31(value){
  for(const asset of value.portfolio){
   if(typeof asset?.id!=='string'||!asset.id||typeof asset.name!=='string'||!asset.name.trim())
    throw new RangeError('Ungültige Anlageposition.');
-  FinanceHubPortfolio.position(asset,'9999-12-31');
  }
+ FinanceHubPortfolio.summarize(value.portfolio,'9999-12-31');
+ FinanceHubPortfolio.summarize(value.portfolio,today());
  for(const s of value.scenarios){
   if(typeof s?.id!=='string'||!s.id||typeof s.name!=='string'||!s.name.trim())
    throw new RangeError('Ungültiges Szenario.');
@@ -265,7 +266,6 @@ function bindPortfolio31(){
      if(line.length!==2)throw Error('Kurszeile benötigt Datum und Stückkurs.');
      return {date:line[0],cents:FinanceHubLedger.parseEuros(line[1])};
     })};
-   if(new Set(item.quotes.map(q=>q.date)).size!==item.quotes.length)throw Error('Pro Datum einen Kurs angeben.');
    await saveFinance31('portfolio',[...finance31.portfolio.filter(a=>a.id!==item.id),item]);
    refreshV31();$('asset31Pick').value=item.id;$('asset31Pick').onchange();
    rows31('asset31HistoryRows',[]);
@@ -317,8 +317,9 @@ function bindScenario31(){
   for(const [suffix,field] of Object.entries(scenarioInputs))$('scenario31'+suffix).value=(s?.[field]||0)/100;
   for(const [id,key] of [['scenario31Purchases','purchases'],['scenario31Goals','goals']])
    $(id).value=(s?.[key]||[]).map(item=>[item.date,item.name,item.cents/100].join(';')).join('\n');
-  if(s)render(s);
-  else{
+  if(s){
+   try{render(s)}catch(error){$('scenario31Result').textContent=error.message}
+  }else{
    for(const id of ['scenario31Rows','scenario31GoalsResult'])$(id).replaceChildren();
    $('scenario31Result').textContent=$('scenario31Diff').textContent='';
   }

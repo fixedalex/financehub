@@ -19,7 +19,7 @@ globalThis.FinanceHubPortfolio = (() => {
  }
  function position(asset,asOf){
   if(!asset||!classes.includes(asset.assetClass)||!FinanceHubCore.isoDate(asOf)||
-     !Array.isArray(asset.events)||!Array.isArray(asset.quotes)||!asCents(asset.annualDividend||0))
+     !Array.isArray(asset.events)||!Array.isArray(asset.quotes)||!asCents(asset.annualDividend??0))
    throw new RangeError('Ungültiger Vermögenswert.');
   const lots=[];
   let first=0,units=0n,realized=0n,dividends=0n;
@@ -48,15 +48,18 @@ globalThis.FinanceHubPortfolio = (() => {
    realized+=BigInt(event.cents)-cost;
   }
   let quote=null;
+  const quotedDates=new Set();
   for(const item of asset.quotes){
-   if(!FinanceHubCore.isoDate(item.date)||!asCents(item.cents))throw new RangeError('Ungültige Kursbewertung.');
-   if(item.date<=asOf&&(!quote||item.date>=quote.date))quote=item;
+   if(!FinanceHubCore.isoDate(item.date)||!asCents(item.cents)||quotedDates.has(item.date))
+    throw new RangeError('Pro Stichtag ist genau eine gültige Kursbewertung möglich.');
+   quotedDates.add(item.date);
+   if(item.date<=asOf&&(!quote||item.date>quote.date))quote=item;
   }
   const basis=lots.slice(first).reduce((sum,lot)=>sum+lot.basis,0n);
   const market=units===0n?0:quote?checked(rounded(BigInt(quote.cents)*units,SCALE)):null;
   return {units:checked(units),basis:checked(basis),market,realized:checked(realized),dividends:checked(dividends),
    unrealized:market===null?null:checked(BigInt(market)-basis),quote,
-   forwardDividend:checked(rounded(BigInt(asset.annualDividend||0)*units,SCALE))};
+   forwardDividend:checked(rounded(BigInt(asset.annualDividend??0)*units,SCALE))};
  }
  function summarize(assets,asOf){
   const totals={market:0,realized:0,dividends:0,unrealized:0,forwardDividend:0,unpriced:0};

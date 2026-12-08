@@ -1,4 +1,4 @@
-"""Measure RC2 and RC3 with exactly the same synthetic PDFs and photos."""
+"""Compare two FinanceHub versions with exactly the same synthetic PDFs and photos."""
 import argparse
 import functools
 import json
@@ -110,8 +110,16 @@ def measure(browser, root, count, orders, reload_runs):
           description:'Messbuchung',category:'Lastprobe',account:'Standardkonto'}]};
          await persist(next);apply(next);
          const written=performance.now();
-         const envelope=typeof readAttachment==='function'?await readVault({full:true,expected:storedHeader}):vaultEnvelope;
-         const blob=backupBlob(envelope),backup=performance.now();
+         let blob;
+         if(typeof verifiedBackupChunks==='function'){
+          const chunks=[];
+          for await(const piece of verifiedBackupChunks())chunks.push(piece);
+          blob=new Blob(chunks,{type:'application/json'});
+         }else{
+          const envelope=typeof readAttachment==='function'?await readVault({full:true,expected:storedHeader}):vaultEnvelope;
+          blob=backupBlob(envelope);
+         }
+         const backup=performance.now();
          const input=JSON.parse(await blob.text());
          const restored=await openVault(input,await derive('Testpasswort123',un64(input.salt))),verified=performance.now();
          if(restored.docs.length!==count||restored.docs.at(-1).content.slice(0,128)!==reference)
@@ -132,12 +140,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path)
     parser.add_argument('--candidate', type=Path, default=ROOT)
+    parser.add_argument('--baseline-label', default='V3.0')
+    parser.add_argument('--candidate-label', default='V3.1 RC1')
     parser.add_argument('--documents', type=int, default=5000)
     parser.add_argument('--bookings', type=int, default=10000)
     parser.add_argument('--reload-runs', type=int, default=3)
     args = parser.parse_args()
-    roots = [('RC2', args.baseline.resolve())] if args.baseline else []
-    roots.append(('RC3', args.candidate.resolve()))
+    roots = [(args.baseline_label, args.baseline.resolve())] if args.baseline else []
+    roots.append((args.candidate_label, args.candidate.resolve()))
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for label, root in roots:

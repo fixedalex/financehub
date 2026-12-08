@@ -862,6 +862,151 @@ class BrowserTests(unittest.TestCase):
         self.assertIn('Kassenbon',p.locator('#docText').input_value())
         self.assertEqual(p.locator('#ivAmount').input_value(),'17.21')
 
+    def test_mobile_dashboard_preferences_and_encrypted_portfolio_round_trip(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=planning31]').click()
+        p.get_by_text('Depot und Vermögensverlauf',exact=True).click()
+        p.locator('#asset31Name').fill('Synthetischer ETF')
+        p.locator('#asset31Class').select_option('ETFs')
+        p.locator('#asset31Yield').fill('1.50')
+        p.locator('#asset31Moves').fill('2025-01-03;Kauf;2,5;100\n2025-02-01;Verkauf;0,5;35\n2025-03-01;Dividende;;2')
+        p.locator('#asset31Quotes').fill('2025-03-02;55')
+        p.get_by_role('button',name='Position speichern').click()
+        expect(p.locator('#asset31Rows')).to_contain_text('Synthetischer ETF')
+        expect(p.locator('#asset31Rows')).to_contain_text('110,00')
+        expect(p.locator('#asset31Rows')).to_contain_text('15,00')
+        p.locator('#asset31History').click()
+        expect(p.locator('#asset31HistoryRows tr')).to_have_count(24)
+        p.locator('#settingsBtn').click()
+        p.get_by_text('Übersichtsseite konfigurieren',exact=True).click()
+        p.locator('#dashChoicesummary').uncheck()
+        p.locator('#dashboard31Form button').click()
+        expect(p.locator('#dashboard31Status')).to_have_text('Übersicht gespeichert.')
+        p.reload()
+        self.unlock()
+        expect(p.locator('#dashCardsummary')).to_be_hidden()
+        expect(p.locator('#dashboard31Assets')).to_contain_text('110,00')
+        self.assertEqual(p.evaluate('finance31.portfolio[0].events.length'),3)
+
+    def test_rental_cash_flow_vacancy_and_sale_from_mobile_forms(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#propertyName').fill('Grüner Hof')
+        p.locator('#propertyCost').fill('200000')
+        p.locator('#propertyUnits').fill('Nord\nSüd')
+        p.get_by_role('button',name='Immobilie speichern').click()
+        expect(p.locator('#propertyList')).to_contain_text('Grüner Hof')
+        p.locator('[data-page=planning31]').click()
+        p.locator('#rent31Property').select_option(label='Grüner Hof')
+        for field,value in [('Year','2028'),('Equity','50000'),('Operating','100'),('Reserve','50')]:
+            p.locator('#rent31'+field).fill(value)
+        p.locator('#rent31Leases').fill('Nord;2028-07-01;;1000;150')
+        p.get_by_role('button',name='Objektplan speichern').click()
+        expect(p.locator('#rent31Result')).to_contain_text('75')
+        expect(p.locator('#rent31Metrics')).to_contain_text('4.200,00')
+        expect(p.locator('#rent31Rows tr')).to_have_count(12)
+        p.get_by_text('Verkauf vergleichen',exact=True).click()
+        for field,value in [('Date','2028-12-01'),('A','200000'),('B','250000'),('Fee','5'),('Other','1000')]:
+            p.locator('#sale31'+field).fill(value)
+        p.get_by_role('button',name='Preise vergleichen').click()
+        expect(p.locator('#sale31Result')).to_contain_text('189.000,00')
+        expect(p.locator('#sale31Result')).to_contain_text('236.500,00')
+        p.reload()
+        self.unlock()
+        p.locator('[data-page=planning31]').click()
+        p.locator('#rent31Property').select_option(label='Grüner Hof')
+        expect(p.locator('#rent31Leases')).to_have_value('Nord;2028-07-01;;1000;150')
+
+    def test_automatic_annuity_and_refinancing_are_saved_and_projected(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#creditForm summary').click()
+        for field,value in [('Name','Fiktive Annuität'),('Principal','1200'),('Rate','0'),('Term','12'),
+                            ('Start','2028-01-01'),('FixedUntil','2028-06-30'),('Changes','7;12;6;')]:
+            p.locator('#credit'+field).fill(value)
+        p.get_by_role('button',name='Kreditplan speichern').click()
+        expect(p.locator('#creditRows tr')).to_have_count(12)
+        p.reload()
+        self.unlock()
+        self.assertEqual(p.evaluate('credits[0].rateChanges'),[{'month':7,'bps':1200,'term':6}])
+        first,last,balance=p.evaluate("()=>{const r=FinanceHubCore.scheduleLoan(credits[0]);return [r.rows[0].regular,r.rows[6].regular,r.balance]}")
+        self.assertEqual(first,10000)
+        self.assertGreater(last,10000)
+        self.assertEqual(balance,0)
+        self.assertEqual(p.evaluate("FinanceHubCore.forecast({start:'2028-01-01',months:12,opening:0,credits})[6].loans"),-last)
+
+    def test_scenario_from_mobile_form_preserves_cash_shortfall_and_named_goal(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=planning31]').click()
+        p.get_by_text('Langfristige Szenarien und Sparziele',exact=True).click()
+        for field,value in [('Name','Testplanung'),('Start','2028-01'),('Liquid','1000'),('Income','50')]:
+            p.locator('#scenario31'+field).fill(value)
+        p.locator('#scenario31Purchases').fill('2028-03-08;Fiktive Wärmepumpe;1400')
+        p.locator('#scenario31Goals').fill('2028-02-08;Reserve;250')
+        p.get_by_role('button',name='Szenario speichern und berechnen').click()
+        expect(p.locator('#scenario31Result')).to_contain_text('Erstes Defizit 2028-03')
+        expect(p.locator('#scenario31GoalsResult')).to_contain_text('Reserve')
+        expect(p.locator('#scenario31Rows tr')).to_have_count(12)
+        p.reload()
+        self.unlock()
+        p.locator('[data-page=planning31]').click()
+        p.get_by_text('Langfristige Szenarien und Sparziele',exact=True).click()
+        p.locator('#scenario31Pick').select_option(label='Testplanung')
+        expect(p.locator('#scenario31Purchases')).to_have_value('2028-03-08;Fiktive Wärmepumpe;1400')
+        expect(p.locator('#scenario31Result')).to_contain_text('Erstes Defizit 2028-03')
+
+    def test_archive_object_suggestion_requires_confirmation_and_preserves_receipt_type(self):
+        self.unlock(new=True)
+        p=self.page
+        p.locator('[data-page=assets]').click()
+        p.locator('#propertyName').fill('Grüner Hof')
+        p.locator('#propertyCost').fill('150000')
+        p.get_by_role('button',name='Immobilie speichern').click()
+        expect(p.locator('#propertyList')).to_contain_text('Grüner Hof')
+        self.scan(text_pdf())
+        p.locator('#docText').fill('Leistungsabrechnung\nVersicherung Fiktiv\nGrüner Hof\nVersicherungsleistung: 535,15 EUR')
+        p.locator('#suggestDoc').click()
+        expect(p.locator('#docProposalText')).to_contain_text('Grüner Hof')
+        expect(p.locator('#docProperty')).to_have_value('')
+        expect(p.locator('#docKind')).to_have_value('Versicherungsleistung')
+        expect(p.locator('#docAmountsEvidence')).to_contain_text('535,15')
+        p.locator('#docProposalAccept').click()
+        expect(p.locator('#docProperty')).to_have_value(p.evaluate('properties[0].id'))
+        p.locator('#docAdd').click()
+        p.wait_for_function('docs.length===1')
+        self.assertEqual(p.evaluate('[docs[0].property,docs[0].invoice.meta.kind,docs[0].invoice.status]'),
+                         [p.evaluate('properties[0].id'),'Versicherungsleistung',''])
+
+    def test_streamed_backup_can_be_restored_and_aborts_on_failed_file_write(self):
+        self.unlock(new=True)
+        self.add_payment_document('Synthetischer Stromanhang','25')
+        p=self.page
+        p.evaluate("""()=>{
+         window.streamed={parts:[],closed:false,aborted:false,fail:false};
+         window.showSaveFilePicker=async()=>({createWritable:async()=>({
+          write:async part=>{if(streamed.fail&&streamed.parts.length>1)throw Error('Zieldatenträger voll');streamed.parts.push(part)},
+          close:async()=>{streamed.closed=true},
+          abort:async()=>{streamed.aborted=true;streamed.parts=[]},
+         })});
+         $('backupStream').hidden=false;
+        }""")
+        p.locator('#settingsBtn').click()
+        p.locator('#backupStream').click()
+        expect(p.locator('#backupStreamStatus')).to_have_text('Sicherung vollständig geschrieben und geprüft.')
+        self.assertEqual(p.evaluate("""async password=>{
+         const envelope=JSON.parse(streamed.parts.join(''));
+         const clear=await openVault(envelope,await derive(password,un64(envelope.salt)));
+         return [streamed.closed,streamed.aborted,clear.docs[0].name,clear.docs[0].content===await readAttachment(docs[0].id)];
+        }""",PASSWORD),[True,False,'Synthetischer Stromanhang',True])
+        p.evaluate('streamed={parts:[],closed:false,aborted:false,fail:true}')
+        p.locator('#backupStream').click()
+        expect(p.locator('#backupStreamStatus')).to_contain_text('Zieldatenträger voll')
+        self.assertEqual(p.evaluate('[streamed.closed,streamed.aborted,streamed.parts.length,docs.length]'),[False,True,0,1])
+
     def test_missing_attachment_key_prevents_unlock(self):
         self.unlock(new=True)
         self.add_payment_document('Datei für Löschprobe','30')

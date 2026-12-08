@@ -1,7 +1,7 @@
 name: FinanceHub browser tests
 on:
   push:
-    branches: [develop-v3]
+    branches: [develop-v3.1]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,3 +26,17 @@ jobs:
       - run: python tests/browser.py
       - run: python tests/upgrade.py
       - run: python tests/ocr_corpus.py
+      - name: Package the verified app
+        run: |
+          git archive --format=zip --output=FinanceHub-V3.1-RC1.zip HEAD \
+            index.html core.js ledger.js documents.js document-links.js planning.js vault.js \
+            updates.js property.js portfolio.js scenarios.js v31-ui.js sw.js manifest.json \
+            icon-192.png icon-512.png vendor README.md ROADMAP.md docs
+          sha256sum FinanceHub-V3.1-RC1.zip > FinanceHub-V3.1-RC1.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinanceHub-V3.1-RC1
+          path: |
+            FinanceHub-V3.1-RC1.zip
+            FinanceHub-V3.1-RC1.zip.sha256
+          if-no-files-found: error

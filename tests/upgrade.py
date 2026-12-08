@@ -1,4 +1,4 @@
-"""Upgrade, rollback and old encrypted backup scenarios using the real V2.3.0 source."""
+"""Upgrade, rollback and encrypted backups with archived production versions."""
 import base64
 import io
 import os
@@ -16,6 +16,7 @@ from playwright.sync_api import Error, expect, sync_playwright
 from browser import ROOT, PASSWORD, TestHandler, TestServer, text_pdf
 
 V230='fd0177f8dcf52037ab9fac3f36b13fea6712ae4b'
+V300='8f007b996c52ccb855bb79415e69591e6168f385'
 ATTACHMENT=text_pdf()
 PRODUCTION_PREFIX='/financehub/'
 
@@ -54,10 +55,12 @@ class UpgradeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory()
         cls.old=Path(cls.temp.name)/'v230'
-        cls.old.mkdir()
-        archive=subprocess.check_output(['git','archive',V230],cwd=ROOT)
-        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-            files.extractall(cls.old,filter='data')
+        cls.v30=Path(cls.temp.name)/'v300'
+        for target,commit in ((cls.old,V230),(cls.v30,V300)):
+            target.mkdir()
+            archive=subprocess.check_output(['git','archive',commit],cwd=ROOT)
+            with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+                files.extractall(target,filter='data')
         cls.server=TestServer(('127.0.0.1',0),VersionedHandler)
         cls.server.current_root=ROOT
         cls.server.missing=''
@@ -106,15 +109,15 @@ class UpgradeTests(unittest.TestCase):
         page.wait_for_function('!!navigator.serviceWorker.controller',timeout=45000)
 
     def wait_release(self,page,version='financehub-v310rc1'):
-        page.wait_for_function("""async(version)=>{
+        return page.wait_for_function("""async(version)=>{
          const controller=navigator.serviceWorker.controller;
          if(!controller)return false;
          return new Promise(resolve=>{
           const channel=new MessageChannel(),timer=setTimeout(()=>{channel.port1.close();resolve(false)},300);
-          channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data===version)};
+          channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data===version&&controller.scriptURL)};
           controller.postMessage({type:'FINANCEHUB_WORKER_RELEASE'},[channel.port2]);
          });
-        }""",arg=version,timeout=45000)
+        }""",arg=version,timeout=45000).json_value()
 
     def manifest_identity(self,page):
         return page.evaluate("""async ()=>{
@@ -123,7 +126,7 @@ class UpgradeTests(unittest.TestCase):
          const start=new URL(manifest.start_url,manifestURL);
          return [manifest.name,manifest.short_name,manifest.display,start.href,
           new URL(manifest.scope||'./',start).href,new URL(manifest.id||start.href,start).href,
-          manifest.icons.map(icon=>new URL(icon.src,manifestURL).href),navigator.serviceWorker.controller.scriptURL];
+          manifest.icons.map(icon=>new URL(icon.src,manifestURL).href)];
         }""")
 
     def seed_old(self,page):
@@ -222,6 +225,82 @@ class UpgradeTests(unittest.TestCase):
         self.wait_release(forward_again)
         self.unlock(forward_again)
         self.assertEqual(forward_again.evaluate('data.map(b=>b.id)'),['legacy-booking','v3-only'])
+
+    def test_production_v30_migrates_all_data_without_modifying_its_tresor(self):
+        self.server.current_root=self.v30
+        old=self.ctx.new_page()
+        old.goto(self.url)
+        self.wait_release(old,'financehub-v300')
+        self.unlock(old,new=True)
+        content=base64.b64encode(ATTACHMENT).decode()
+        seed="""async content=>{
+         const next={...state(),accounts:['Synthetisches Testkonto'],
+          data:[{id:'current-booking',date:'2027-01-02',type:'out',cents:2734,description:'Synthetisch',account:'Synthetisches Testkonto'}],
+          docs:[{id:'current-doc',name:'Fiktiver Nachweis',mime:'application/pdf',content,text:'Fiktive Anlage',contractId:'contract'}],
+          contracts:[{id:'contract',name:'Fiktiver Vertrag',start:'2027-01-01',interval:12,cents:1000,property:'home'}],
+          properties:[{id:'home',name:'Fiktives Objekt',cost:9000000,units:[],valuations:[]}],
+          credits:[{id:'loan',name:'Fiktive Finanzierung',principal:120000,start:'2027-01-01',annualBps:0,payment:10000,property:'home'}]};
+         await persist(next);apply(next);
+         localStorage.setItem('financehub-theme','light');
+         localStorage.setItem('financehub-lock-time','15');
+         return JSON.stringify(await readVault({full:true}));
+        }"""
+        source=old.evaluate(seed,content)
+        worker_url=self.wait_release(old,'financehub-v300')
+        identity=self.manifest_identity(old)
+        self.install_update(old,ROOT)
+        old.close()
+        page=self.page()
+        self.assertEqual(self.wait_release(page),worker_url)
+        # An application shell requested during activation can still come from the old controller.
+        page.reload()
+        expect(page.locator('header small')).to_contain_text('V3.1.0 RC1')
+        self.assertEqual(self.manifest_identity(page),identity)
+        self.unlock(page)
+        self.assertEqual(page.evaluate('[data[0].cents,docs[0].contractId,contracts[0].property,credits[0].property,properties[0].units]'),
+                         [2734,'contract','home','home',[]])
+        self.assertEqual(page.evaluate('readAttachment("current-doc")'),content)
+        self.assertEqual(page.evaluate("[localStorage.getItem('financehub-theme'),localStorage.getItem('financehub-lock-time'),finance31.dashboard.length]"),
+                         ['light','15',4])
+        self.assertEqual(page.evaluate('legacyVault().then(x=>JSON.stringify(x))'),source)
+        page.evaluate("""async ()=>{
+         const next={...state(),finance31:{...finance31,dashboard:['summary']}};
+         await persist(next);apply(next);
+        }""")
+        self.assertEqual(page.evaluate('legacyVault().then(x=>JSON.stringify(x))'),source)
+        page.reload()
+        self.unlock(page)
+        self.assertEqual(page.evaluate('finance31.dashboard'),['summary'])
+        self.assertEqual(page.evaluate('CURRENT_DB'),'financehub-secure-v31')
+
+    def test_production_v30_encrypted_backup_reauthenticates_in_v31(self):
+        self.server.current_root=self.v30
+        old=self.ctx.new_page()
+        old.goto(self.url)
+        self.wait_release(old,'financehub-v300')
+        self.unlock(old,new=True)
+        content=base64.b64encode(ATTACHMENT).decode()
+        before=old.evaluate("""async content=>{
+         const next={...state(),docs:[{id:'portable',name:'Fiktive Sicherung',mime:'application/pdf',content}]};
+         await persist(next);apply(next);
+         return JSON.stringify(await readVault({full:true}));
+        }""",content)
+        old.close()
+        separate=self.browser.new_context(service_workers='block')
+        self.addCleanup(separate.close)
+        self.server.current_root=ROOT
+        page=separate.new_page()
+        page.goto(self.url)
+        self.unlock(page,new=True,password='ZielSicherung31!')
+        page.evaluate("""async input=>{
+         const restored=await restoreVault(new File([input],'sicherung.json'),'Testpasswort123',()=>true);
+         apply(restored);
+        }""",before)
+        self.assertEqual(page.evaluate("readAttachment('portable')"),content)
+        self.assertFalse(page.evaluate("input=>storedHeader.salt===JSON.parse(input).salt",before))
+        page.reload()
+        self.unlock(page,password='ZielSicherung31!')
+        self.assertEqual(page.evaluate('docs[0].id'),'portable')
 
     def test_failed_migration_can_retry_with_legacy_bytes_unmodified(self):
         old=self.page(old=True)

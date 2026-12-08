@@ -9,15 +9,19 @@ function initUpdates(){
  let registration,firstController=!!navigator.serviceWorker.controller,reloadRequested=false;
  let lastCheck=0;
  const status=$('updateStatus');
- function showWaiting(){
-  if(registration?.waiting)status.textContent='Ein Update ist bereit. Jetzt übernehmen oder FinanceHub vollständig schließen und wieder öffnen.';
+ function showWaiting(installed=false){
+  if(installed||registration?.waiting)status.textContent='Ein Update ist bereit. Jetzt übernehmen oder FinanceHub vollständig schließen und wieder öffnen.';
  }
  function observe(worker){
-  worker?.addEventListener('statechange',()=>{
-   if(worker.state==='installed'&&navigator.serviceWorker.controller)setTimeout(showWaiting,0);
-   if(worker.state==='redundant'&&navigator.serviceWorker.controller&&!registration.waiting)
+  if(!worker)return;
+  const updateStatus=()=>{
+   if(!navigator.serviceWorker.controller)return;
+   if(worker.state==='installed')showWaiting(true);
+   if(worker.state==='redundant'&&!registration.waiting)
     status.textContent='Update nicht vollständig geladen. Die vorhandene Version bleibt aktiv.';
-  });
+  };
+  worker.addEventListener('statechange',updateStatus);
+  updateStatus();
  }
  navigator.serviceWorker.addEventListener('controllerchange',()=>{
   if(firstController&&reloadRequested&&!busy&&!unlocking&&!ocrJob&&!importing)location.reload();
@@ -33,7 +37,7 @@ function initUpdates(){
    const now=Date.now();
    if((!force&&now-lastCheck<60000)||document.hidden)return;
    lastCheck=now;
-   reg.update().catch(()=>{});
+   reg.update().then(()=>showWaiting()).catch(()=>{});
   };
   check();
   window.addEventListener('focus',()=>check());
