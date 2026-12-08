@@ -5,25 +5,26 @@ let lockPending=false,unlocking=false;
 function finishWrite(){busy=false;if(lockPending)setTimeout(lock,0)}
 const vaultAAD=(version,name)=>enc.encode(version===3?'FinanceHub/v3/'+name:name);
 
+async function encryptPart(version,key,name,value){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:vaultAAD(version,name)},
+  key,enc.encode(JSON.stringify(value)));
+ return {iv:b64(iv),cipher:b64(new Uint8Array(cipher))};
+}
+
 async function seal(v,k,s,previous=null){
  const sections={...v,docs:(v.docs||[]).map(({content,...d})=>d)};
  const parts=Object.create(null), encodedSalt=b64(s);
  const reusable=previous?.version===VAULT_VERSION&&previous.salt===encodedSalt?previous.parts:null;
- async function sealPart(name,value){
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:vaultAAD(VAULT_VERSION,name)},
-    k,enc.encode(JSON.stringify(value)));
-  return {iv:b64(iv),cipher:b64(new Uint8Array(cipher))};
- }
- for(const [name,value] of Object.entries(sections))parts[name]=await sealPart(name,value);
+ for(const [name,value] of Object.entries(sections))parts[name]=await encryptPart(VAULT_VERSION,k,name,value);
  for(const d of v.docs||[]){
   const name='file:'+d.id;
-  if(typeof d.content==='string')parts[name]=await sealPart(name,d.content);
+  if(typeof d.content==='string')parts[name]=await encryptPart(VAULT_VERSION,k,name,d.content);
   else if(reusable?.[name]?.iv)parts[name]=reusable[name];
   else throw Error('Dokumentanhang fehlt');
  }
  const manifest=Object.keys(parts).sort().map(name=>[name,parts[name].iv]);
- parts.__integrity=await sealPart('__integrity',manifest);
+ parts.__integrity=await encryptPart(VAULT_VERSION,k,'__integrity',manifest);
  return {version:VAULT_VERSION,integrity:2,salt:encodedSalt,parts};
 }
 function backupBlob(envelope){
@@ -64,10 +65,14 @@ function decodePart(envelope,key,name,part){
  return crypto.subtle.decrypt({name:'AES-GCM',iv:un64(part.iv),additionalData:vaultAAD(envelope.version,name)},
   key,un64(part.cipher)).then(bytes=>JSON.parse(dec.decode(bytes)));
 }
-async function openVault(v,k,{deferAttachments=false}={}){
+async function openVault(v,k,{deferAttachments=false,onAttachment}={}){
  if(v.version===1){
   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(v.iv)},k,un64(v.cipher));
-  return validateVault(JSON.parse(dec.decode(plain)));
+  const old=validateVault(JSON.parse(dec.decode(plain)));
+  if(onAttachment){
+   for(const doc of old.docs){await onAttachment('file:'+doc.id,doc.content);delete doc.content}
+  }
+  return old;
  }
  if(![2,VAULT_VERSION].includes(v.version)||!v.parts||Array.isArray(v.parts))throw Error('Unbekanntes Sicherungsformat');
  const lazy=deferAttachments&&v.version===VAULT_VERSION;
@@ -91,7 +96,7 @@ async function openVault(v,k,{deferAttachments=false}={}){
   }
  }else if(v.integrity!=null||v.version===VAULT_VERSION)throw Error('Integritätsverzeichnis fehlt');
  for(const name of names){
-  if(lazy&&name.startsWith('file:'))continue;
+  if((lazy||onAttachment)&&name.startsWith('file:'))continue;
   out[name]=await decodePart(v,k,name,v.parts[name]);
  }
  if(!Array.isArray(out.docs))throw Error('Dokumentverzeichnis fehlt');
@@ -99,12 +104,17 @@ async function openVault(v,k,{deferAttachments=false}={}){
  for(const d of out.docs){
   const name='file:'+d?.id;
   if(!Object.hasOwn(v.parts,name))throw Error('Datei fehlt');
-  if(!lazy){d.content=out[name];delete out[name]}
+  if(onAttachment){
+   const content=await decodePart(v,k,name,v.parts[name]);
+   if(typeof content!=='string')throw Error('Ungültiger Dokumentanhang');
+   await onAttachment(name,content,v.parts[name]);
+   delete d.content;
+  }else if(!lazy){d.content=out[name];delete out[name]}
   else delete d.content;
   referenced.add(name);
  }
  if(names.some(name=>name.startsWith('file:')&&!referenced.has(name)))throw Error('Dokumentzuordnung unvollständig');
- validateVault(out,lazy);
+ validateVault(out,lazy||!!onAttachment);
  Object.assign(v.parts,authenticated);
  return out;
 }
@@ -129,12 +139,38 @@ async function downloadAttachment(doc){
  try{download(new Blob([un64(await readAttachment(doc.id))],{type:doc.mime}),doc.filename)}
  catch(error){alert('Dokument konnte nicht geöffnet werden: '+error.message)}
 }
+async function restoreVault(file,password,confirmReplace){
+ if(!secret||busy)throw Error('Tresor gesperrt oder beschäftigt');
+ busy=true;
+ try{
+  const input=JSON.parse(await file.text());
+  const sourceKey=await derive(password,un64(input.salt));
+  const targetSalt=b64(salt),parts=Object.create(null);
+  const sameSalt=input.version===VAULT_VERSION&&input.salt===targetSalt;
+  // A reused ciphertext must be verifiable with the destination key, even when salts match.
+  let sameKey=false;
+  if(sameSalt){
+   try{await decodePart(input,secret,'__integrity',input.parts.__integrity);sameKey=true}catch{}
+  }
+  const state=await openVault(input,sourceKey,{onAttachment:async(name,content,part)=>{
+   parts[name]=sameKey?part:await encryptPart(VAULT_VERSION,secret,name,content);
+   if(!sameKey&&input.parts)input.parts[name]=null;
+  }});
+  if(lockPending||!confirmReplace(state))return null;
+  const restored={...state,...reconcile(state.data,state.docs)};
+  const next=await seal(validateVault(restored,true),secret,salt,{version:VAULT_VERSION,salt:targetSalt,parts});
+  await writeVault(next);
+  vaultEnvelope=metadataOnly(next);
+  return restored;
+ }finally{finishWrite()}
+}
+
 async function exportVault(){
  if(!secret||busy)return;
  busy=true;
  try{
   const header=storedHeader,key=secret,envelope=await readVault({full:true,expected:header});
-  await openVault(envelope,key);
+  await openVault(envelope,key,{onAttachment:()=>{}});
   if(lockPending)return;
   download(backupBlob(envelope),'financehub-tresor.json');
  }catch(error){alert('Sicherung fehlgeschlagen: '+error.message)}
@@ -148,14 +184,55 @@ async function persist(v){
   await writeVault(next,vaultEnvelope);
   vaultEnvelope=metadataOnly(next);
   for(const d of v.docs)delete d.content;
-  localStorage.removeItem(vk);
+  legacyPending=false;
  }finally{finishWrite()}
 }
-function dbOpen(){return new Promise((ok,no)=>{let r=indexedDB.open('financehub-secure-v04',2);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('vault'))r.result.createObjectStore('vault');if(!r.result.objectStoreNames.contains('parts'))r.result.createObjectStore('parts')};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(Error('Andere FinanceHub-Fenster schließen'))})}
-let storedHeader;
-function readVault({full=false,expected}={}){
+const CURRENT_DB='financehub-secure-v3';
+const LEGACY_DB='financehub-secure-v04';
+let legacyPending=false;
+function dbOpen(){
  return new Promise((resolve,reject)=>{
-  const tx=db.transaction(['vault','parts']),partsStore=tx.objectStore('parts');
+  const req=indexedDB.open(CURRENT_DB,1);
+  req.onupgradeneeded=()=>{
+   req.result.createObjectStore('vault');
+   req.result.createObjectStore('parts');
+  };
+  req.onsuccess=()=>{req.result.onversionchange=()=>req.result.close();resolve(req.result)};
+  req.onerror=()=>reject(req.error);
+  req.onblocked=()=>reject(Error('Andere FinanceHub-Fenster schließen'));
+ });
+}
+async function legacyVault(){
+ const legacy=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open(LEGACY_DB);
+  let missing=false;
+  req.onupgradeneeded=()=>{missing=true;req.transaction.abort()};
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>missing?resolve(null):reject(req.error);
+  req.onblocked=()=>reject(Error('Andere FinanceHub-Fenster schließen'));
+ });
+ if(!legacy)return null;
+ try{return await readVault({full:true,database:legacy})}
+ finally{legacy.close()}
+}
+async function initializeVault(){
+ db=await dbOpen();
+ const current=await readVault();
+ if(current)return current;
+ const old=await legacyVault();
+ if(old){legacyPending=true;return old}
+ const fallback=localStorage.getItem(vk);
+ if(fallback===null)return null;
+ const parsed=JSON.parse(fallback);
+ if(!parsed)throw Error('Ungültiger Altbestand');
+ legacyPending=true;
+ return parsed;
+}
+let storedHeader;
+function readVault({full=false,expected,database=db}={}){
+ return new Promise((resolve,reject)=>{
+  const hasParts=database.objectStoreNames.contains('parts');
+  const tx=database.transaction(hasParts?['vault','parts']:['vault']),partsStore=hasParts?tx.objectStore('parts'):null;
   const request=tx.objectStore('vault').get('main'),parts=Object.create(null);
   let header,problem;
   request.onsuccess=()=>{
@@ -165,12 +242,13 @@ function readVault({full=false,expected}={}){
     return;
    }
    if(header===undefined){
+    if(!partsStore)return;
     const count=partsStore.count();
     count.onsuccess=()=>{if(count.result)problem=Error('Tresorverzeichnis fehlt')};
     return;
    }
    if(typeof header==='string')return;
-   if(header?.storage!==3||!Array.isArray(header.names)||
+   if(!partsStore||header?.storage!==3||!Array.isArray(header.names)||
       header.names.some(name=>typeof name!=='string')||new Set(header.names).size!==header.names.length){
     problem=Error('Ungültiges Tresorverzeichnis');
     return;
@@ -259,5 +337,5 @@ function writeVault(next,previous=null){
  });
 }
 function vaultNeedsMigration(envelope){
- return storedHeader?.storage!==3||envelope.version!==VAULT_VERSION;
+ return legacyPending||storedHeader?.storage!==3||envelope.version!==VAULT_VERSION;
 }

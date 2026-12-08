@@ -1,28 +1,25 @@
 # FinanceHub
 
-FinanceHub ist eine lokale Web-App für persönliche Finanzen und Dokumente. Der Entwicklungsstand für V3.0 befindet sich auf `develop-v3`.
+FinanceHub ist eine lokale Web-App für persönliche Finanzen und Dokumente. Die bestehende PWA wird über dieselbe Adresse und denselben Service Worker aktualisiert. Der Entwicklungsstand für V3.0 liegt bis zur Freigabe auf `develop-v3`. [Produktive FinanceHub-URL](https://fixedalex.github.io/financehub/)
 
-## Lokal starten
+## Reguläres Update
 
-Das Release-Paket entpacken oder dieses Repository auschecken. Im Ordner mit `index.html` ausführen:
+In der bisherigen App eine verschlüsselte Sicherung erstellen. Nach Freigabe FinanceHub an der bisherigen Adresse öffnen. Sind mehrere FinanceHub-Fenster geöffnet, alle vollständig schließen und die bestehende App erneut öffnen. Die erste Anmeldung in V3.0 übernimmt den bisherigen Tresor. Eine zusätzliche Installation ist nicht erforderlich.
+
+## Entwicklung und Tests
+
+Im Repository kann für Entwicklung und Tests ein lokaler Loopback-Server gestartet werden. OCR und PDF-Verarbeitung verwenden mitgelieferte Laufzeitdateien.
 
 ```sh
 python3 -m http.server 3000 --bind 127.0.0.1
-```
-
-[FinanceHub lokal öffnen](http://127.0.0.1:3000/). Die URL für spätere Aufrufe beibehalten, da der Tresor an den Browser und den Ursprung gebunden ist. Für Android ist auf dem Gerät ein lokaler Server oder ein HTTPS-Ursprung nötig. Nach der ersten vollständigen Einrichtung des Service Workers kann die PWA offline geöffnet werden. Für OCR und PDF-Verarbeitung liegen alle Laufzeitdateien im Paket.
-
-## Tests
-
-```sh
 python3 -m pip install playwright==1.51.0
 python3 -m playwright install chromium
 node --test tests/*.test.cjs
 python3 tests/browser.py
+python3 tests/upgrade.py
+python3 tests/ocr_corpus.py
 ```
 
-Der Workflow `FinanceHub browser tests` führt die Tests aus und stellt nach einem erfolgreichen Lauf das RC-Paket als GitHub-Actions-Artefakt bereit. `CHROMIUM_PATH` kann für einen lokal installierten Chromium-Browser gesetzt werden.
+Die Upgrade-Prüfung benötigt den V2.3.0-Commit aus der Git-Historie. `CHROMIUM_PATH` kann für einen lokal installierten Chromium-Browser gesetzt werden.
 
-## Release-Kandidat RC3
-
-[Änderungsprotokoll](docs/RC3-CHANGELOG.md) · [Testbericht](docs/RC3-TESTS.md) · [Performancebericht](docs/RC3-PERFORMANCE.md) · [Sicherheitsanalyse](docs/RC3-SECURITY.md) · [Android-Checkliste](docs/RC2-ANDROID.md) · [Roadmap](ROADMAP.md)
+[Freigabe und Rückkehr](docs/V3.0-RELEASE.md) · [Testbericht](docs/V3.0-TESTS.md) · [Android-Abnahme](docs/V3.0-ANDROID.md) · [Roadmap](ROADMAP.md)

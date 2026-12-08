@@ -1,15 +1,16 @@
-# Roadmap nach FinanceHub V3.0 RC3
+# Roadmap nach Vorbereitung von FinanceHub V3.0
 
 ## Vor produktiver Freigabe
 
-- [ ] Die Android-Abnahme auf einem aktuellen und auf einem leistungsschwächeren physischen Gerät durchführen. Kamera, Gerätesperre, Passkeys, Prozessabbruch, PWA-Update und Speicherdruck bleiben offen.
-- [ ] Eine unabhängige Sicherheitsprüfung durchführen. Backup und Kennwortwechsel mit unterbrochenen Browserprozessen und speicherarmen Geräten testen.
-- [ ] Aus den synthetischen Testfällen ein reproduzierbares Regressionskorpus pflegen. Handschrift, Mischsprachen, stark zerrissene Texte, dunkle Kanten und mehrseitige gescannte PDFs brauchen zusätzliche echte Bild-OCR-Tests.
+- [ ] Die [Android-Abnahme](docs/V3.0-ANDROID.md) auf einem vorhandenen PWA-Setup durchführen. Launcher, Kamera, Passkeys, Prozessabbruch und Speicherdruck bleiben physisch zu prüfen.
+- [ ] Ausdrückliche Freigabe für die vorbereitete Übernahme auf `main` erteilen. Danach den Pages-Build und den regulären Wechsel an der bestehenden URL gemäß [Freigabeanleitung](docs/V3.0-RELEASE.md) kontrollieren.
+- [ ] Eine unabhängige Sicherheitsprüfung einplanen. Den vollständigen Rollback mit einer separat aufbewahrten, verifizierten V2.3.0-Sicherung auf dem Zielgerät wiederholen.
+- [ ] Das synthetische Korpus um Handschrift, Mischsprachen, stark zerrissene Texte und weitere mehrseitige Scan-PDFs ergänzen. Die 50 neuen Bildfälle werden automatisch geprüft.
 
 ## Tresor und Performance
 
 - [ ] Volltext und Dokumentmetadaten getrennt von den Buchungsdaten paginiert entschlüsseln, wenn Archive mit sehr langen OCR-Texten an die Speichergrenze geraten. RC3 lädt den vollständigen Metadatenindex für Suche und Summen. Dateibytes lädt es einzeln.
-- [ ] Backup und Kennwortwechsel mit einem authentifizierten Stromformat verarbeiten. Aktuell müssen Export, Import und vollständige Integritätsprüfung mit dem gesamten Archiv umgehen.
+- [ ] Backup und Kennwortwechsel mit einem authentifizierten Stromformat verarbeiten. V3.0 authentifiziert Anhänge einzeln, liest den verschlüsselten JSON-Umschlag aber vollständig ein.
 - [ ] Größere und unterschiedlich verteilte Archive auf Android messen. Zusätzlich Langzeitbetrieb, wiederholte Suchanfragen, deaktivierten Speicherzugriff und Origin-Bereinigung prüfen.
 
 ## Finanzen und Dokumente
